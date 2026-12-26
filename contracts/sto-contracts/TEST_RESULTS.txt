@@ -1,0 +1,1594 @@
+$ forge --version
+forge Version: 1.7.1
+Commit SHA: 4072e48705af9d93e3c0f6e29e93b5e9a40caed8
+Build Timestamp: 2026-05-08T07:50:55.527285345Z (1778226655)
+Build Profile: dist
+
+$ forge test -vvv   (编译器:npm solc 0.8.24 WASM 版)
+Compiler run successful!
+
+Ran 2 tests for test/EquityToken.t.sol:EquityTokenByInvestorTest
+[PASS] test_recoveryAtFullCap() (gas: 288681)
+[PASS] test_secondWalletDoesNotUseSlot() (gas: 362786)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 10.53ms (1.41ms CPU time)
+
+Ran 23 tests for test/EquityToken.t.sol:EquityTokenTest
+[PASS] testFuzz_transferSequence_countMatchesRecount(uint256,uint8) (runs: 1000, μ: 5204928, ~: 4711236)
+Logs:
+  Bound result 50
+  Bound result 17
+  Bound result 22
+  Bound result 4
+  Bound result 18
+  Bound result 29
+  Bound result 17
+  Bound result 43
+  Bound result 2
+  Bound result 54
+  Bound result 52
+  Bound result 0
+  Bound result 54
+  Bound result 46
+  Bound result 0
+  Bound result 50
+  Bound result 52
+  Bound result 23
+  Bound result 45
+  Bound result 40
+  Bound result 8
+  Bound result 885
+  Bound result 23
+  Bound result 27
+  Bound result 0
+  Bound result 3
+  Bound result 20
+  Bound result 620
+  Bound result 45
+  Bound result 52
+  Bound result 1359
+  Bound result 9
+  Bound result 35
+  Bound result 54
+  Bound result 13
+  Bound result 0
+  Bound result 17
+  Bound result 55
+  Bound result 344
+  Bound result 50
+  Bound result 52
+  Bound result 12
+  Bound result 15
+  Bound result 43
+  Bound result 1
+  Bound result 0
+  Bound result 41
+  Bound result 25
+  Bound result 460
+  Bound result 47
+  Bound result 15
+  Bound result 39
+  Bound result 41
+  Bound result 56
+  Bound result 14
+  Bound result 29
+  Bound result 31
+  Bound result 41
+  Bound result 28
+  Bound result 38
+  Bound result 695
+  Bound result 28
+  Bound result 1
+  Bound result 16
+  Bound result 24
+  Bound result 41
+  Bound result 15
+  Bound result 820
+  Bound result 34
+  Bound result 43
+  Bound result 619
+  Bound result 3
+  Bound result 39
+  Bound result 40
+  Bound result 47
+  Bound result 47
+  Bound result 49
+  Bound result 5
+  Bound result 5
+  Bound result 46
+  Bound result 30
+  Bound result 32
+  Bound result 42
+  Bound result 36
+  Bound result 682
+  Bound result 40
+  Bound result 13
+  Bound result 0
+  Bound result 40
+  Bound result 7
+  Bound result 0
+  Bound result 36
+  Bound result 18
+  Bound result 41
+  Bound result 26
+  Bound result 39
+  Bound result 41
+  Bound result 140
+  Bound result 48
+  Bound result 31
+
+[PASS] testFuzz_transfer_neverExceedsAvailable(uint256,uint256) (runs: 1000, μ: 804906, ~: 805236)
+Logs:
+  Bound result 356
+  Bound result 4695
+
+[PASS] test_canTransfer_matchesActualBehaviour() (gas: 7658157)
+[PASS] test_cancelForcedRequest() (gas: 569135)
+[PASS] test_cap_51stRejected_thenReleasedSlotReused() (gas: 7698962)
+[PASS] test_cap_fullExitToNewcomer_dependsOnSwitch() (gas: 7732717)
+[PASS] test_directTransfer_disabledByDefault_exceptOwnWallets() (gas: 572778)
+[PASS] test_forcedTransfer_worksFromFrozen_butCapAndWhitelistStillApply() (gas: 8138072)
+[PASS] test_freeze_blocksBothDirections_andUnfreezeRestores() (gas: 452694)
+[PASS] test_genesis_mintsFixedSupplyOnce() (gas: 7663028)
+[PASS] test_genesis_rejectsDuplicateHolder() (gas: 222313)
+[PASS] test_genesis_revertsOnWrongTotalOrUnverified() (gas: 251856)
+[PASS] test_genesis_revertsWith51Holders() (gas: 7647118)
+[PASS] test_recovery_atFullCap_keepsCountAndRetiresOld() (gas: 7899053)
+[PASS] test_recovery_requiresSameInvestorAndTwoParties() (gas: 651549)
+[PASS] test_recovery_waitsForOpenOrdersToBeCancelled() (gas: 1007246)
+[PASS] test_registry_investorCannotBeRebound() (gas: 27173)
+[PASS] test_selfAndZeroTransfer_doNotChangeCount() (gas: 7688619)
+[PASS] test_setMaxHolders_bounds() (gas: 1642186)
+[PASS] test_transferFrom_usesSameChecks() (gas: 7700123)
+[PASS] test_transfer_updatesCountOnZeroCrossings() (gas: 603747)
+[PASS] test_unauthorizedCallersRejected() (gas: 457912)
+[PASS] test_whitelist_blocksRecipient_butLapsedHolderCanSell() (gas: 424273)
+Suite result: ok. 23 passed; 0 failed; 0 skipped; finished in 5.47s (5.49s CPU time)
+
+Ran 13 tests for test/NavOracle.t.sol:NavOracleTest
+[PASS] testFuzz_band(uint256,uint256,uint256) (runs: 1000, μ: 264212, ~: 269625)
+Logs:
+  Bound result 31536000
+  Bound result 909
+  Bound result 658
+
+[PASS] test_bandChangeDoesNotExtendNavValidity() (gas: 355891)
+[PASS] test_bandChangeHasNoticePeriodWithoutHalt() (gas: 467692)
+[PASS] test_cancelPendingVersion_resumesOldPrice() (gas: 399602)
+[PASS] test_navTakesEffectOnlyAfterReviewAndNotice() (gas: 257496)
+[PASS] test_noNav_noPrice() (gas: 10768)
+[PASS] test_notBeforeDelaysEffect() (gas: 253587)
+[PASS] test_permissionsAndParameterBounds() (gas: 46147)
+[PASS] test_priceBoundariesInclusive() (gas: 268293)
+[PASS] test_proposeValidation() (gas: 275792)
+[PASS] test_reviewerCannotApproveReplacedOrOwnReport() (gas: 286524)
+[PASS] test_roundingNeverWidensBand() (gas: 475612)
+[PASS] test_zeroOrTinyNavStopsTrading() (gas: 355920)
+Suite result: ok. 13 passed; 0 failed; 0 skipped; finished in 150.43ms (149.06ms CPU time)
+
+Ran 21 tests for test/ShareMarket.t.sol:ShareMarketTest
+[PASS] testFuzz_fillAfterNavMove(uint256,uint256) (runs: 1000, μ: 417053, ~: 411771)
+Logs:
+  Bound result 933
+  Bound result 16535999
+
+[PASS] testFuzz_trade(uint256,uint256,uint256,uint256) (runs: 1000, μ: 413467, ~: 417364)
+Logs:
+  Bound result 1100
+  Bound result 719
+  Bound result 345
+  Bound result 1109
+
+[PASS] test_bandChange_alsoAppliesAtFill() (gas: 458656)
+[PASS] test_cancel_unlocksShares() (gas: 151434)
+[PASS] test_cannotOversellAcrossOrdersOrOverfill() (gas: 257504)
+[PASS] test_cap_51stBuyerRejected_thenSucceedsAfterRelease() (gas: 558048)
+[PASS] test_cap_fullExitSaleToNewcomer_dependsOnSwitch() (gas: 438923)
+[PASS] test_create_rejectsOutOfBand() (gas: 60092)
+[PASS] test_designatedBuyerOnly() (gas: 264042)
+[PASS] test_expiredNav_blocksCreateAndFill_butCancelWorks() (gas: 258769)
+[PASS] test_expiry() (gas: 167505)
+[PASS] test_feeOnTransferPaymentRejected() (gas: 14965809)
+[PASS] test_frozenPartiesAndUnverifiedBuyerCannotTrade() (gas: 540049)
+[PASS] test_navChange_makesOldOrderUnfillable_andExpirable() (gas: 809366)
+[PASS] test_navNoticePeriod_haltsTradingButNotCancel() (gas: 520619)
+[PASS] test_orderOnceOutOfBand_neverRevives_evenIfUnmarked() (gas: 605842)
+[PASS] test_pause() (gas: 264394)
+[PASS] test_paymentFailure_revertsShareTransfer() (gas: 215270)
+[PASS] test_reentrancyBlocked() (gas: 15354106)
+[PASS] test_selfTradeAcrossOwnWalletsRejected() (gas: 230984)
+[PASS] test_trade_swapsSharesAndCashAtomically() (gas: 324248)
+Suite result: ok. 21 passed; 0 failed; 0 skipped; finished in 618.97ms (610.33ms CPU time)
+
+Ran 6 tests for test/Invariants.t.sol:InvariantsByAddress
+[PASS] invariant_countMatchesBalances() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 1836
+  Bound result 9180402
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 11338080
+  Bound result 782
+  Bound result 294581
+  Bound result 10001004
+  Bound result 10379605
+  Bound result 0
+  Bound result 2505661
+  Bound result 853
+  Bound result 9486931
+  Bound result 915
+  Bound result 11305348
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 11110733
+  Bound result 0
+  Bound result 86402
+  Bound result 785
+  Bound result 160
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 49
+  Bound result 10080047
+  Bound result 383
+  Bound result 2564485
+  Bound result 11949495
+  Bound result 128
+  Bound result 561798
+  Bound result 9030327
+  Bound result 94
+  Bound result 695858
+  Bound result 0
+  Bound result 49
+  Bound result 9999955
+  Bound result 10771901
+  Bound result 814
+  Bound result 367181
+  Bound result 8765742
+  Bound result 39
+  Bound result 2505624
+  Bound result 49
+  Bound result 49
+  Bound result 1038
+  Bound result 3
+  Bound result 51
+  Bound result 11129049
+  Bound result 717
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 11825114
+  Bound result 5
+  Bound result 2506602
+  Bound result 956
+  Bound result 670
+  Bound result 818
+  Bound result 50
+  Bound result 11825230
+  Bound result 2510385
+  Bound result 9039104
+  Bound result 49
+
+[PASS] invariant_frozenSharesNeverMoveNormally() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 578
+  Bound result 49
+  Bound result 10115407
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9570822
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9872552
+  Bound result 0
+  Bound result 2505661
+  Bound result 362
+  Bound result 37
+  Bound result 9486931
+  Bound result 229
+  Bound result 9192595
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 8809077
+  Bound result 0
+  Bound result 86402
+  Bound result 785
+  Bound result 183
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 502
+  Bound result 50
+  Bound result 9688366
+  Bound result 383
+  Bound result 2564485
+  Bound result 10142662
+  Bound result 667
+  Bound result 1969367
+  Bound result 1880
+  Bound result 9691734
+  Bound result 94
+  Bound result 695858
+  Bound result 1
+  Bound result 10010757
+  Bound result 50
+  Bound result 9999955
+  Bound result 9309336
+  Bound result 814
+  Bound result 367181
+  Bound result 10675691
+  Bound result 785
+  Bound result 2505624
+  Bound result 50
+  Bound result 50
+  Bound result 108
+  Bound result 3
+  Bound result 51
+  Bound result 8748024
+  Bound result 717
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 9303863
+  Bound result 5
+  Bound result 2506602
+  Bound result 670
+  Bound result 586
+  Bound result 50
+  Bound result 9972674
+  Bound result 2510456
+  Bound result 9039104
+  Bound result 50
+
+[PASS] invariant_holderCap() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 578
+  Bound result 49
+  Bound result 10115407
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9570822
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9872552
+  Bound result 0
+  Bound result 2505661
+  Bound result 362
+  Bound result 37
+  Bound result 9486931
+  Bound result 229
+  Bound result 9192595
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 8809077
+  Bound result 0
+  Bound result 86402
+  Bound result 785
+  Bound result 183
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 502
+  Bound result 50
+  Bound result 9688366
+  Bound result 383
+  Bound result 2564485
+  Bound result 10567663
+  Bound result 667
+  Bound result 1969367
+  Bound result 1677
+  Bound result 8921089
+  Bound result 94
+  Bound result 695858
+  Bound result 1
+  Bound result 10010623
+  Bound result 50
+  Bound result 9999955
+  Bound result 11942315
+  Bound result 814
+  Bound result 367181
+  Bound result 11045825
+  Bound result 785
+  Bound result 2505624
+  Bound result 50
+  Bound result 50
+  Bound result 108
+  Bound result 3
+  Bound result 51
+  Bound result 10584085
+  Bound result 717
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 8299319
+  Bound result 5
+  Bound result 2506602
+  Bound result 193
+  Bound result 670
+  Bound result 586
+  Bound result 50
+  Bound result 10609884
+  Bound result 2510192
+  Bound result 9039104
+  Bound result 50
+
+[PASS] invariant_locksMatchOpenOrders() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 690
+  Bound result 855
+  Bound result 10350406
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9382663
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9338767
+  Bound result 0
+  Bound result 2505661
+  Bound result 896
+  Bound result 9486931
+  Bound result 451
+  Bound result 9657658
+  Bound result 1342
+  Bound result 86400
+  Bound result 647
+  Bound result 9470683
+  Bound result 0
+  Bound result 86402
+  Bound result 785
+  Bound result 476
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 502
+  Bound result 49
+  Bound result 9688366
+  Bound result 383
+  Bound result 2564485
+  Bound result 9734286
+  Bound result 2101682
+  Bound result 1014
+  Bound result 10060614
+  Bound result 94
+  Bound result 695858
+  Bound result 1
+  Bound result 10646546
+  Bound result 50
+  Bound result 9999955
+  Bound result 9454178
+  Bound result 814
+  Bound result 367181
+  Bound result 11205284
+  Bound result 39
+  Bound result 2505624
+  Bound result 49
+  Bound result 49
+  Bound result 1038
+  Bound result 3
+  Bound result 51
+  Bound result 10175765
+  Bound result 717
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 10036241
+  Bound result 5
+  Bound result 2506602
+  Bound result 670
+  Bound result 454
+  Bound result 50
+  Bound result 10036049
+  Bound result 2515882
+  Bound result 9039104
+  Bound result 50
+
+[PASS] invariant_marketHoldsNothing() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 578
+  Bound result 49
+  Bound result 10115407
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9570822
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9872552
+  Bound result 0
+  Bound result 2505661
+  Bound result 362
+  Bound result 37
+  Bound result 9486931
+  Bound result 229
+  Bound result 9192595
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 8809077
+  Bound result 0
+  Bound result 86402
+  Bound result 785
+  Bound result 183
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 502
+  Bound result 50
+  Bound result 9688366
+  Bound result 383
+  Bound result 2564485
+  Bound result 10567663
+  Bound result 667
+  Bound result 1969368
+  Bound result 1677
+  Bound result 8921089
+  Bound result 94
+  Bound result 695858
+  Bound result 1
+  Bound result 10010623
+  Bound result 50
+  Bound result 9999955
+  Bound result 11942315
+  Bound result 814
+  Bound result 367181
+  Bound result 11045825
+  Bound result 785
+  Bound result 2505624
+  Bound result 50
+  Bound result 50
+  Bound result 108
+  Bound result 3
+  Bound result 51
+  Bound result 10584085
+  Bound result 717
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 8299319
+  Bound result 5
+  Bound result 2506602
+  Bound result 193
+  Bound result 670
+  Bound result 586
+  Bound result 50
+  Bound result 10609884
+  Bound result 2510192
+  Bound result 9039104
+  Bound result 50
+
+[PASS] invariant_noTradeOutOfBandOrDuringNotice() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 578
+  Bound result 49
+  Bound result 10115407
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9570822
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9872552
+  Bound result 0
+  Bound result 2505661
+  Bound result 362
+  Bound result 37
+  Bound result 9486931
+  Bound result 229
+  Bound result 9192595
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 8809077
+  Bound result 0
+  Bound result 86402
+  Bound result 785
+  Bound result 183
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 502
+  Bound result 50
+  Bound result 9688366
+  Bound result 383
+  Bound result 2564485
+  Bound result 10567663
+  Bound result 667
+  Bound result 1969366
+  Bound result 1677
+  Bound result 8921089
+  Bound result 94
+  Bound result 695858
+  Bound result 1
+  Bound result 10010623
+  Bound result 50
+  Bound result 9999955
+  Bound result 11942315
+  Bound result 814
+  Bound result 367181
+  Bound result 11045825
+  Bound result 785
+  Bound result 2505624
+  Bound result 50
+  Bound result 50
+  Bound result 108
+  Bound result 3
+  Bound result 51
+  Bound result 10584085
+  Bound result 717
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 8299319
+  Bound result 5
+  Bound result 2506602
+  Bound result 193
+  Bound result 670
+  Bound result 586
+  Bound result 50
+  Bound result 10609884
+  Bound result 2510192
+  Bound result 9039104
+  Bound result 50
+
+Suite result: ok. 6 passed; 0 failed; 0 skipped; finished in 61.20s (112.02s CPU time)
+
+Ran 6 tests for test/Invariants.t.sol:InvariantsByInvestor
+[PASS] invariant_countMatchesBalances() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 1635
+  Bound result 703
+  Bound result 8175402
+  Bound result 2505649
+  Bound result 49
+  Bound result 11299720
+  Bound result 782
+  Bound result 294581
+  Bound result 10001004
+  Bound result 11847401
+  Bound result 243
+  Bound result 2505661
+  Bound result 363
+  Bound result 716
+  Bound result 9486931
+  Bound result 838
+  Bound result 10882133
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 8637669
+  Bound result 246
+  Bound result 86402
+  Bound result 785
+  Bound result 382
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 502
+  Bound result 46
+  Bound result 9688366
+  Bound result 69
+  Bound result 2564485
+  Bound result 9482868
+  Bound result 1104876
+  Bound result 811
+  Bound result 9791390
+  Bound result 94
+  Bound result 695858
+  Bound result 1
+  Bound result 9059533
+  Bound result 50
+  Bound result 9999955
+  Bound result 9461517
+  Bound result 814
+  Bound result 367181
+  Bound result 10812504
+  Bound result 39
+  Bound result 2505624
+  Bound result 47
+  Bound result 48
+  Bound result 108
+  Bound result 3
+  Bound result 51
+  Bound result 9302752
+  Bound result 717
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 10033766
+  Bound result 5
+  Bound result 2506602
+  Bound result 272
+  Bound result 120
+  Bound result 818
+  Bound result 49
+  Bound result 10075874
+  Bound result 2512606
+  Bound result 9039104
+  Bound result 49
+
+[PASS] invariant_frozenSharesNeverMoveNormally() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 701
+  Bound result 49
+  Bound result 10515406
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9321885
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9221582
+  Bound result 243
+  Bound result 2505661
+  Bound result 468
+  Bound result 385
+  Bound result 9486931
+  Bound result 514
+  Bound result 10174628
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 10251678
+  Bound result 246
+  Bound result 86402
+  Bound result 785
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 45
+  Bound result 10080047
+  Bound result 383
+  Bound result 2564485
+  Bound result 11234194
+  Bound result 561799
+  Bound result 9030327
+  Bound result 94
+  Bound result 695858
+  Bound result 0
+  Bound result 47
+  Bound result 9999955
+  Bound result 10771901
+  Bound result 814
+  Bound result 367181
+  Bound result 8765742
+  Bound result 39
+  Bound result 2505624
+  Bound result 44
+  Bound result 48
+  Bound result 1278
+  Bound result 3
+  Bound result 51
+  Bound result 11129049
+  Bound result 145
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 11825114
+  Bound result 5
+  Bound result 2506602
+  Bound result 1409
+  Bound result 663
+  Bound result 818
+  Bound result 48
+  Bound result 11825238
+  Bound result 631791
+  Bound result 9039104
+  Bound result 48
+
+[PASS] invariant_holderCap() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 701
+  Bound result 49
+  Bound result 10515406
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9321885
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9221582
+  Bound result 243
+  Bound result 2505661
+  Bound result 468
+  Bound result 385
+  Bound result 9486931
+  Bound result 514
+  Bound result 10174628
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 10251678
+  Bound result 246
+  Bound result 86402
+  Bound result 785
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 45
+  Bound result 10080047
+  Bound result 383
+  Bound result 2564485
+  Bound result 11234194
+  Bound result 561799
+  Bound result 9030327
+  Bound result 94
+  Bound result 695858
+  Bound result 0
+  Bound result 47
+  Bound result 9999955
+  Bound result 10771901
+  Bound result 814
+  Bound result 367181
+  Bound result 8765742
+  Bound result 39
+  Bound result 2505624
+  Bound result 44
+  Bound result 48
+  Bound result 1278
+  Bound result 3
+  Bound result 51
+  Bound result 11129049
+  Bound result 145
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 11825114
+  Bound result 5
+  Bound result 2506602
+  Bound result 1409
+  Bound result 663
+  Bound result 818
+  Bound result 48
+  Bound result 11825238
+  Bound result 631791
+  Bound result 9039104
+  Bound result 48
+
+[PASS] invariant_locksMatchOpenOrders() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 752
+  Bound result 628
+  Bound result 855
+  Bound result 9420406
+  Bound result 2505649
+  Bound result 49
+  Bound result 301
+  Bound result 9539523
+  Bound result 79
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9231199
+  Bound result 0
+  Bound result 2505661
+  Bound result 173
+  Bound result 870
+  Bound result 9486931
+  Bound result 527
+  Bound result 9449624
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 9087300
+  Bound result 246
+  Bound result 86402
+  Bound result 785
+  Bound result 155
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 502
+  Bound result 45
+  Bound result 9688366
+  Bound result 383
+  Bound result 2564485
+  Bound result 9737987
+  Bound result 2015282
+  Bound result 1667
+  Bound result 8295755
+  Bound result 381
+  Bound result 695858
+  Bound result 1
+  Bound result 10003337
+  Bound result 49
+  Bound result 9999955
+  Bound result 10926341
+  Bound result 66
+  Bound result 367181
+  Bound result 9423342
+  Bound result 431
+  Bound result 2505624
+  Bound result 44
+  Bound result 48
+  Bound result 108
+  Bound result 3
+  Bound result 51
+  Bound result 10906669
+  Bound result 652
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 8249831
+  Bound result 5
+  Bound result 2506602
+  Bound result 308
+  Bound result 670
+  Bound result 818
+  Bound result 48
+  Bound result 10872823
+  Bound result 2512553
+  Bound result 9039104
+  Bound result 48
+
+[PASS] invariant_marketHoldsNothing() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 701
+  Bound result 49
+  Bound result 10515406
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9321885
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9221582
+  Bound result 243
+  Bound result 2505661
+  Bound result 468
+  Bound result 385
+  Bound result 9486931
+  Bound result 514
+  Bound result 10174628
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 10251678
+  Bound result 246
+  Bound result 86402
+  Bound result 785
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 45
+  Bound result 10080047
+  Bound result 383
+  Bound result 2564485
+  Bound result 11234194
+  Bound result 561800
+  Bound result 9030327
+  Bound result 94
+  Bound result 695858
+  Bound result 0
+  Bound result 47
+  Bound result 9999955
+  Bound result 10771901
+  Bound result 814
+  Bound result 367181
+  Bound result 8765742
+  Bound result 39
+  Bound result 2505624
+  Bound result 44
+  Bound result 48
+  Bound result 1278
+  Bound result 3
+  Bound result 51
+  Bound result 11129049
+  Bound result 145
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 11825114
+  Bound result 5
+  Bound result 2506602
+  Bound result 1409
+  Bound result 663
+  Bound result 818
+  Bound result 48
+  Bound result 11825238
+  Bound result 631791
+  Bound result 9039104
+  Bound result 48
+
+[PASS] invariant_noTradeOutOfBandOrDuringNotice() (runs: 128, calls: 16384, reverts: 0)
+
+╭----------+----------------+-------+---------+----------╮
+| Contract | Selector       | Calls | Reverts | Discards |
++========================================================+
+| Handler  | cancelOrder    | 1187  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | createOrder    | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | expireOrders   | 1152  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | fillOrder      | 1167  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | forcedTransfer | 1149  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | publishNav     | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recover        | 1153  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | recoverPair    | 1183  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setBand        | 1163  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setFrozen      | 1185  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setMaxHolders  | 1173  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | setReplacement | 1228  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | settleNotice   | 1207  | 0       | 0        |
+|----------+----------------+-------+---------+----------|
+| Handler  | transfer       | 1132  | 0       | 0        |
+╰----------+----------------+-------+---------+----------╯
+
+Logs:
+  Bound result 1001
+  Bound result 999
+  Bound result 50
+  Bound result 409
+  Bound result 900
+  Bound result 638
+  Bound result 701
+  Bound result 49
+  Bound result 10515406
+  Bound result 2505649
+  Bound result 50
+  Bound result 301
+  Bound result 9321885
+  Bound result 187
+  Bound result 294581
+  Bound result 10001004
+  Bound result 9221582
+  Bound result 243
+  Bound result 2505661
+  Bound result 468
+  Bound result 385
+  Bound result 9486931
+  Bound result 514
+  Bound result 10174628
+  Bound result 396
+  Bound result 86400
+  Bound result 647
+  Bound result 10251678
+  Bound result 246
+  Bound result 86402
+  Bound result 785
+  Bound result 9000000
+  Bound result 1727
+  Bound result 530
+  Bound result 704
+  Bound result 10000133
+  Bound result 1593
+  Bound result 10000260
+  Bound result 45
+  Bound result 10080047
+  Bound result 383
+  Bound result 2564485
+  Bound result 11234194
+  Bound result 1969363
+  Bound result 9030327
+  Bound result 94
+  Bound result 695858
+  Bound result 0
+  Bound result 47
+  Bound result 9999955
+  Bound result 10771901
+  Bound result 814
+  Bound result 367181
+  Bound result 8765742
+  Bound result 39
+  Bound result 2505624
+  Bound result 44
+  Bound result 48
+  Bound result 1278
+  Bound result 3
+  Bound result 51
+  Bound result 11129049
+  Bound result 145
+  Bound result 1675020
+  Bound result 9896979
+  Bound result 11825114
+  Bound result 5
+  Bound result 2506602
+  Bound result 1409
+  Bound result 663
+  Bound result 818
+  Bound result 48
+  Bound result 11825238
+  Bound result 631791
+  Bound result 9039104
+  Bound result 48
+
+Suite result: ok. 6 passed; 0 failed; 0 skipped; finished in 79.36s (106.70s CPU time)
+
+Ran 6 test suites in 79.37s (146.81s CPU time): 71 tests passed, 0 failed, 0 skipped (71 total tests)
+
+$ forge coverage(不含不变量测试)
+| File                     | % Lines          | % Statements     | % Branches      | % Funcs        |
++===================================================================================================+
+| src/EquityToken.sol      | 98.09% (154/157) | 93.49% (201/215) | 72.92% (35/48)  | 96.30% (26/27) |
+|--------------------------+------------------+------------------+-----------------+----------------|
+| src/IdentityRegistry.sol | 100.00% (15/15)  | 90.00% (18/20)   | 50.00% (2/4)    | 100.00% (3/3)  |
+|--------------------------+------------------+------------------+-----------------+----------------|
+| src/NavOracle.sol        | 95.00% (114/120) | 93.75% (165/176) | 72.41% (21/29)  | 85.71% (18/21) |
+|--------------------------+------------------+------------------+-----------------+----------------|
+| src/ShareMarket.sol      | 93.67% (74/79)   | 91.74% (111/121) | 66.67% (14/21)  | 92.31% (12/13) |
+|--------------------------+------------------+------------------+-----------------+----------------|
+| Total                    | 96.23% (357/371) | 93.05% (495/532) | 70.59% (72/102) | 92.19% (59/64) |
+╰--------------------------+------------------+------------------+-----------------+----------------╯

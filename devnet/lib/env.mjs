@@ -1,0 +1,74 @@
+import { HDNodeWallet, JsonRpcProvider, Mnemonic, Network } from "ethers";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export const CHAIN_ID = 20260;
+export const RPC_URLS = [8545, 8546, 8547, 8548].map((p) => `http://127.0.0.1:${p}`);
+export const RPC_URL = process.env.RPC_URL ?? RPC_URLS[0];
+export const CONTRACTS_DIR = resolve(process.env.CONTRACTS_DIR ?? resolve(ROOT, "../contracts/sto-contracts"));
+
+// Foundry 与 Hardhat 默认使用的公开助记词。任何人都知道这些私钥,绝不能用于本地以外的网络。
+const MNEMONIC = "test test test test test test test test test test test junk";
+const root = HDNodeWallet.fromMnemonic(Mnemonic.fromPhrase(MNEMONIC), "m/44'/60'/0'/0");
+const key = (i) => root.deriveChild(i).privateKey;
+
+export const KEYS = {
+  deployer: key(0),
+  governanceSigners: [1, 2, 3, 4, 5].map(key),
+  compliance: key(6),
+  navSubmitter: key(7),
+  navReviewer: key(8),
+  auditor: key(9),
+  treasurer: key(10),
+  treasuryReviewer: key(11),
+  reconciler: key(12),
+  service: key(13),
+  shareholders: [20, 21, 22, 23, 24, 25].map(key),
+};
+
+function seconds(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  if (!/^\d+$/.test(raw)) throw new Error(`${name} 必须是非负整数秒,当前为 ${raw}`);
+  return Number(raw);
+}
+
+export const PARAMS = {
+  genesisSupply: 1_000_000n,
+  bandBps: 1000,
+  noticePeriod: seconds("NOTICE_PERIOD_SECONDS", 10),
+  navValidity: seconds("NAV_VALIDITY_SECONDS", 180 * 86400),
+  rofrEnabled: false,
+  rofrNotice: seconds("ROFR_NOTICE_SECONDS", 60),
+  governanceThreshold: 3,
+};
+
+export function connect(url = RPC_URL) {
+  const network = Network.from(CHAIN_ID);
+  return new JsonRpcProvider(url, network, { staticNetwork: network, pollingInterval: 300, cacheTimeout: -1 });
+}
+
+/** 确认连的是本地测试链,防止把公开密钥用到别处 */
+export async function requireLocalChain(provider) {
+  const host = new URL(RPC_URL).hostname;
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new Error(`只允许连接本机节点,当前为 ${host}`);
+  let id;
+  try {
+    id = Number(await provider.send("eth_chainId", []));
+  } catch {
+    throw new Error(`连不上 ${RPC_URL},请先运行 npm run up`);
+  }
+  if (id !== CHAIN_ID) throw new Error(`chainId 应为 ${CHAIN_ID},实际为 ${id}`);
+}
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const TX = { gasPrice: 0n, type: 0 };
+
+export function writeJson(name, value) {
+  const file = resolve(ROOT, "deployments", name);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
+}
+export const readJson = (name) => JSON.parse(readFileSync(resolve(ROOT, "deployments", name), "utf8"));

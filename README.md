@@ -1,1 +1,44 @@
 # 封闭式股权 STO 系统
+
+供一家公司内部使用的股权登记与转让系统,运行在许可链上,股东不超过 50 人。
+
+**目前处于开发阶段,合约没有经过第三方安全审计,不能用于真实股权或资金。**
+
+## 目录
+
+| 目录 | 内容 | 状态 |
+|---|---|---|
+| `contracts/v1/interfaces/` | 首版完整合约的接口 | 已定稿,合约实现开发中 |
+| `contracts/sto-contracts/` | 合约原型:50 人名额与价格护栏 | 已完成,测试链目前部署的就是它 |
+| `devnet/` | 本地 4 节点测试链和部署脚本 | 第一版已完成 |
+
+股东门户、管理后台和后端计划放在 `apps/`,完成后再加入。
+
+## 快速开始
+
+需要 Docker 和 Node.js 20 或更新版本。
+
+```
+cd devnet
+npm install
+npm run dev
+```
+
+其他命令见 [devnet/README.md](devnet/README.md)。
+
+## 运行合约测试
+
+需要 Foundry。依赖不入库,第一次运行前先安装:
+
+```
+cd contracts/sto-contracts
+git clone --depth 1 --branch v5.6.1 https://github.com/OpenZeppelin/openzeppelin-contracts lib/openzeppelin-contracts
+git clone --depth 1 --branch v1.9.7 https://github.com/foundry-rs/forge-std lib/forge-std
+forge test -vvv
+```
+
+规则与默认参数见 [合约原型说明](contracts/sto-contracts/README.md)。
+
+## 密钥
+
+`devnet/config/nodes/` 里的节点密钥和 `devnet/lib/env.mjs` 里的助记词是公开的测试密钥,**只能用于本机测试链**,不要向对应地址转入任何真实资产。正式环境的密钥、`.env` 文件和股东个人信息一律不得提交。
