@@ -1,0 +1,373 @@
+import type { FastifyInstance } from 'fastify';
+import { decodeEventLog, encodeAbiParameters, getAddress, keccak256, zeroAddress, type Hex } from 'viem';
+import { action, need, newWallet, str, ROLES, type Role, type User } from './auth.ts';
+import { abiOf, has, pub, read, send, signerOf } from './chain.ts';
+import { audit, getMeta, one, q } from './db.ts';
+import { fileHash, normName, open, saltedHash, seal } from './crypto.ts';
+import { fail } from './errors.ts';
+import { propose, safeInfo, sign as govSign } from './gov.ts';
+import { cents, intId, qty } from './routes-portal.ts';
+import { distributions, market, navHistory, orders, people, register, toPerson, trades, walletMap, withdrawals, ZERO32 } from './views.ts';
+import { events } from './indexer.ts';
+
+const STAFF = ROLES.filter((r) => r !== 'shareholder');
+const MAX_FILE = 10 * 1024 * 1024;
+const signer = async (u: User) => ({ userId: u.id, account: await signerOf(u.id) });
+const ts = (v: unknown, label: string): number => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : fail(`${label}无效`); };
+const hash32 = (v: unknown, label: string): Hex => (typeof v === 'string' && /^0x[0-9a-fA-F]{64}$/.test(v) ? v.toLowerCase() as Hex : fail(`${label}无效`));
+const bankRefHash = async (ref: string) => saltedHash((await getMeta('bank_salt'))!, normName(ref));
+const COMPANY = 'company';
+
+/** 从回执里取某个事件的参数，不依赖模拟时的返回值 */
+async function eventOf(tx: Hex, contract: 'CaseController' | 'NavOracle', name: string): Promise<any> {
+  const r = await pub.getTransactionReceipt({ hash: tx });
+  for (const l of r.logs) try { const e = decodeEventLog({ abi: abiOf(contract), data: l.data, topics: l.topics }) as any; if (e.eventName === name) return e.args; } catch { /* 其他合约的事件，跳过 */ }
+  return fail('交易成功，但没有找到对应事件', 'NO_EVENT', 500);
+}
+async function document(hash: unknown, label = '附件'): Promise<Hex> {
+  const h = hash32(hash, label);
+  if (!(await one('SELECT 1 FROM documents WHERE hash=$1', [h]))) fail(`请先上传${label}`);
+  return h;
+}
+
+/** 表格软件会把 = + - @ 开头的单元格当公式执行，导出时加引号前缀 */
+const csv = (rows: unknown[][]) => '\ufeff' + rows.map((r) => r.map((c) => { let s = String(c ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; }).join(',')).join('\r\n');
+
+export function adminRoutes(app: FastifyInstance) {
+  const get = (url: string, fn: (u: User, req: any) => Promise<unknown>, ...roles: Role[]) => app.get('/api/admin' + url, { preHandler: need(...(roles.length ? roles : STAFF)) }, (req) => fn(req.user, req));
+  const post = (url: string, roles: Role[], fn: (u: User, b: any, p: any) => Promise<unknown>, pin = true) => action(app, '/api/admin' + url, roles, (req) => fn(req.user, req.body ?? {}, req.params), { pin });
+
+  // ---------- 概览 ----------
+  get('/overview', async (u) => {
+    const [m, inv, dep_, wds, props, navs, ds, wr] = await Promise.all([market(), q("SELECT count(*)::int n FROM investors WHERE status='pending'"),
+      q('SELECT status, bank_ref IS NOT NULL AS ref, count(*)::int n FROM deposits GROUP BY 1,2'), withdrawals(), q("SELECT id FROM gov_proposals WHERE status='open' AND id NOT IN (SELECT proposal_id FROM gov_signatures WHERE user_id=$1 AND nonce=$2)", [u.id, has('GovernanceMultisig') ? (await safeInfo()).nonce.toString() : '0']),
+      q('SELECT status, count(*)::int n FROM nav_reports GROUP BY 1'), distributions(), q("SELECT count(*)::int n FROM wallet_requests WHERE status='requested'")]);
+    const nav = (s: string) => navs.find((r) => r.status === s)?.n ?? 0, d = (s: string) => dep_.filter((r) => r.status === s).reduce((a, r) => a + r.n, 0);
+    const pend = wds.filter((w) => w.status === 'pending');
+    const all: [Role, number, string, string][] = [
+      ['compliance', inv[0].n, '份准入申请待审核', 'investors'], ['compliance', wr[0].n, '份换钱包申请待处理', 'cases'], ['treasurer', d('declared'), '笔入金待核对到账', 'cash'],
+      ['treasury_reviewer', d('proposed'), '笔入金待复核', 'cash'], ['treasurer', pend.filter((w) => !w.paid).length, '笔出金待付款', 'cash'], ['treasury_reviewer', pend.filter((w) => w.paid).length, '笔出金待核对', 'cash'],
+      ['auditor', nav('draft'), '份净值报告待审计机构签名', 'nav'], ['nav_submitter', nav('signed'), '份净值报告待提交上链', 'nav'], ['nav_reviewer', nav('submitted'), '份净值待复核', 'nav'],
+      ['director', props.length, '份提案待你签署', 'governance'], ['treasurer', ds.filter((x) => x.status === 'finalized').length, '次分红待注资', 'dividends']];
+    return { market: m, todos: all.filter((t) => t[0] === u.role && t[1] > 0).map(([, n, text, page]) => ({ n, text, page })), recentTrades: (await named(await trades())).slice(0, 5),
+      vouchers: await read<bigint>('CashVoucher', 'totalVouchers'), lastReconciledAt: Number(await read<bigint>('CashVoucher', 'lastReconciledAt')) };
+  });
+  const named = async (list: Awaited<ReturnType<typeof trades>>) => { const m = new Map((await people()).map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`])); return list.map((t) => ({ ...t, seller: m.get(t.seller) ?? t.seller, buyer: m.get(t.buyer) ?? t.buyer })); };
+
+  // ---------- 附件 ----------
+  post('/documents', STAFF, async (u, b) => {
+    const buf = Buffer.from(str(b.content, '文件内容', MAX_FILE * 2), 'base64');
+    if (!buf.length || buf.length > MAX_FILE) fail('文件为空或超过 10 MB');
+    const h = fileHash(buf);
+    await q('INSERT INTO documents(hash,name,mime,content,uploaded_by) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING', [h, str(b.name, '文件名', 200), str(b.mime || 'application/octet-stream', '类型', 100), buf, u.id]);
+    return { hash: h };
+  }, false);
+
+  // ---------- 准入 ----------
+  get('/investors', async (u) => {
+    const [rows, m] = await Promise.all([q('SELECT * FROM investors ORDER BY id DESC'), has('ShareToken') ? register() : { rows: [] as any[] }]);
+    const bal = new Map(m.rows.map((r) => [r.investorId, r]));
+    const full = u.role === 'compliance';
+    return Promise.all(rows.map(async (r) => {
+      const p = toPerson(r), b = bal.get(p.investorId);
+      const onchain = p.status === 'approved' ? await read('IdentityRegistry', 'getInvestor', [p.investorId]) : null;
+      return { id: p.id, memberNo: p.memberNo, investorId: p.investorId, kind: p.kind, name: p.pii.name, ...(full ? { idNumber: p.pii.idNumber, contact: p.pii.contact, beneficialOwner: p.pii.beneficialOwner } : {}),
+        status: p.status, reason: r.reason, kycExpiry: p.kycExpiry, createdAt: r.created_at, chainStatus: onchain ? Number(onchain.status) : null, balance: b?.balance ?? 0n, frozen: b?.isFrozen ?? (p.status === 'approved' ? await read<boolean>('ShareToken', 'isInvestorFrozen', [p.investorId]) : false),
+        wallets: p.status === 'approved' ? await read<Hex[]>('IdentityRegistry', 'walletsOf', [p.investorId]) : [] };
+    }));
+  });
+  post('/investors/:id/approve', ['compliance'], async (u, b, a) => {
+    const r = (await one('SELECT * FROM investors WHERE id=$1', [intId(a.id)])) ?? fail('申请不存在', 'NOT_FOUND', 404);
+    if (r.status !== 'pending') fail('这份申请已处理', 'CLOSED', 409);
+    const expiry = b.kycExpiry ? ts(b.kycExpiry, 'KYC 到期日') : 0;
+    const no = r.member_no ?? 'S-' + String(r.id).padStart(3, '0');
+    const iid: Hex = r.investor_id ?? keccak256(encodeAbiParameters([{ type: 'bytes32' }, { type: 'string' }], [r.salt, no]));
+    // 编号先落库再上链：中途失败时可用同一编号重试
+    await q('UPDATE investors SET member_no=$2, investor_id=$3, decided_by=$4 WHERE id=$1', [r.id, no, iid, u.id]);
+    const w = (await one('SELECT address FROM wallets WHERE user_id=$1 ORDER BY created_at LIMIT 1', [r.user_id]))?.address ?? await newWallet(r.user_id);
+    const x = await send(await signer(u), 'IdentityRegistry', 'registerInvestor', [iid, w, BigInt(expiry), r.kyc_hash]);
+    await audit(u.id, '通过准入申请', { memberNo: no });
+    return { memberNo: no, tx: x.hash };
+  });
+  post('/investors/:id/reject', ['compliance'], async (u, b, a) => {
+    const r = (await one("SELECT investor_id FROM investors WHERE id=$1 AND status='pending'", [intId(a.id)])) ?? fail('这份申请已处理', 'CLOSED', 409);
+    // 曾尝试通过但上链失败的申请仍可拒绝；已登记上链的不行
+    if (r.investor_id && Number((await read('IdentityRegistry', 'getInvestor', [r.investor_id])).status) !== 0) fail('这名股东已登记上链，不能拒绝', 'CLOSED', 409);
+    const ok = await one("UPDATE investors SET status='rejected', reason=$2, decided_by=$3, decided_at=now() WHERE id=$1 AND status='pending' RETURNING id", [intId(a.id), str(b.reason, '拒绝原因', 300), u.id]);
+    if (!ok) fail('这份申请已处理', 'CLOSED', 409);
+    await audit(u.id, '拒绝准入申请', { id: a.id });
+  });
+  post('/investors/:id/kyc', ['compliance'], async (u, b, a) => {
+    const p = await byId(a.id), kyc = (await one('SELECT kyc_hash FROM investors WHERE id=$1', [p.id]))!.kyc_hash;
+    return { tx: (await send(await signer(u), 'IdentityRegistry', 'updateKyc', [p.investorId, BigInt(b.kycExpiry ? ts(b.kycExpiry, 'KYC 到期日') : 0), kyc])).hash };
+  });
+  post('/investors/:id/status', ['compliance'], async (u, b, a) => {
+    const p = await byId(a.id), s = Number(b.status);
+    if (![1, 2, 3, 4].includes(s)) fail('状态无效');
+    return { tx: (await send(await signer(u), 'IdentityRegistry', 'setInvestorStatus', [p.investorId, s])).hash };
+  });
+  const byId = async (id: unknown) => { const r = await one("SELECT * FROM investors WHERE id=$1 AND status='approved'", [intId(id)]); return r ? toPerson(r) : fail('股东不存在', 'NOT_FOUND', 404); };
+
+  // ---------- 名册 ----------
+  get('/register', async (_u, req) => { const at = req.query.at ? ts(req.query.at, '时点') : undefined; return { ...(await register(at)), at: at ?? null, market: await market() }; });
+  app.get('/api/admin/register.csv', { preHandler: need(...STAFF) }, async (req: any, reply) => {
+    const at = req.query.at ? ts(req.query.at, '时点') : undefined, r = await register(at);
+    await audit(req.user.id, '导出股东名册', { at: at ?? null });
+    // 表决权按 1 枚 1 票；挂单、质押不影响票数，冻结单独标出（G-12）
+    const rows = r.rows.map((x) => [x.memberNo, x.name, x.kind === 'corporate' ? '法人' : '自然人', x.balance, ((Number(x.balance) / Number(r.supply)) * 100).toFixed(4) + '%', x.locked, x.pledged, x.frozen, x.isFrozen ? '是' : '否', x.investorId]);
+    return reply.type('text/csv; charset=utf-8').header('content-disposition', `attachment; filename="register-${at ?? 'now'}.csv"`).send(csv([['股东编号', '姓名/名称', '类型', '持股数（即票数）', '比例', '挂单锁定', '质押', '冻结数量', '整户冻结', '链上编号'], ...rows]));
+  });
+
+  // ---------- NAV ----------
+  get('/nav', async (u) => {
+    const h = await navHistory();
+    // 复核人独立录入净资产总额，不预先显示提交值
+    if (u.role === 'nav_reviewer') for (const r of h.reports) if (r.status === 'submitted') r.nav_total = null;
+    return { market: await market(), versions: h.versions, bands: h.bands, reports: h.reports, auditor: await read('NavOracle', 'auditor') };
+  });
+  post('/nav', ['nav_submitter'], async (u, b) => {
+    const h = await document(b.reportHash, '审计报告');
+    const cutoff = ts(b.cutoffAt, '审计截止日'), now = Number((await pub.getBlock()).timestamp);
+    if (cutoff > now) fail('审计截止日不能晚于今天');
+    const [notice] = await read<[bigint, bigint]>('NavOracle', 'timing');
+    const eff = b.effectiveAt ? ts(b.effectiveAt, '生效时间') : now + Number(notice);
+    // 分红等调整如已计入报告，须由提交人逐项勾选，避免重复扣减（P-10）
+    const included = (Array.isArray(b.included) ? b.included : []).map((x: unknown) => hash32(x, '调整编号'));
+    if (await one("SELECT 1 FROM nav_reports WHERE report_hash=$1 AND status<>'rejected' AND status<>'dropped'", [h])) fail('这份报告已经录入过', 'EXISTS', 409);
+    const r = await one("INSERT INTO nav_reports(period,report_hash,cutoff_at,effective_at,nav_total,included,status) VALUES ($1,$2,$3,$4,$5,$6,'draft') RETURNING id",
+      [str(b.period, '审计期间', 60), h, cutoff, eff, cents(b.navTotal, '净资产总额').toString(), JSON.stringify(included)]);
+    await audit(u.id, '录入净值报告', { id: r!.id });
+    return { id: r!.id };
+  }, false);
+  const navRow = async (id: unknown, status: string) => { const r = (await one('SELECT * FROM nav_reports WHERE id=$1', [intId(id)])) ?? fail('报告不存在', 'NOT_FOUND', 404); if (r.status !== status) fail('当前状态不能执行这一步', 'CLOSED', 409); return r; };
+  const report = (r: any) => ({ reportHash: r.report_hash, cutoffAt: BigInt(r.cutoff_at), effectiveAt: BigInt(r.effective_at), navTotal: BigInt(r.nav_total), includedAdjustments: r.included });
+  post('/nav/:id/sign', ['auditor'], async (u, _b, a) => {
+    const r = await navRow(a.id, 'draft'), acct = await signerOf(u.id);
+    if (acct.address.toLowerCase() !== (await read<Hex>('NavOracle', 'auditor')).toLowerCase()) fail('当前账户不是登记的审计机构', 'FORBIDDEN', 403);
+    const sig = await acct.sign({ hash: await read<Hex>('NavOracle', 'reportDigest', [report(r)]) });
+    await q("UPDATE nav_reports SET auditor_sig=$2, signed_by=$3, status='signed' WHERE id=$1 AND status='draft'", [r.id, sig, u.id]);
+    await audit(u.id, '签署净值报告', { id: r.id });
+  });
+  post('/nav/:id/submit', ['nav_submitter'], async (u, _b, a) => {
+    const r = await navRow(a.id, 'signed');
+    const x = await send(await signer(u), 'NavOracle', 'submitNav', [report(r), r.auditor_sig]);
+    await q('UPDATE nav_reports SET submitted_by=$2 WHERE id=$1', [r.id, u.id]);
+    return { tx: x.hash };
+  });
+  post('/nav/:id/drop', ['nav_submitter'], async (u, _b, a) => { if (!(await one("UPDATE nav_reports SET status='dropped' WHERE id=$1 AND status IN ('draft','signed') RETURNING id", [intId(a.id)]))) fail('已提交上链，不能撤回', 'CLOSED', 409); await audit(u.id, '作废净值草稿', { id: a.id }); });
+  post('/nav/:id/review', ['nav_reviewer'], async (u, b, a) => {
+    const r = await navRow(a.id, b.approve === true ? 'submitted' : (await one('SELECT status FROM nav_reports WHERE id=$1', [intId(a.id)]))?.status === 'approved' ? 'approved' : 'submitted');
+    // 复核人独立录入净资产总额，与提交值一致才放行
+    if (b.approve === true && cents(b.navTotal, '净资产总额') !== BigInt(r.nav_total)) fail('你录入的净资产总额与提交值不一致，请核对审计报告', 'MISMATCH', 409);
+    return { tx: (await send(await signer(u), 'NavOracle', 'reviewNav', [BigInt(r.nav_id), b.approve === true])).hash };
+  });
+
+  // ---------- 挂单与成交 ----------
+  get('/orders', async () => {
+    const [os, ps, m] = await Promise.all([orders(), people(), market()]);
+    const nm = new Map(ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`]));
+    return { market: m, orders: os.reverse().map((o) => ({ ...o, sellerName: nm.get(o.sellerId) ?? o.seller, buyerName: o.designatedBuyer === ZERO32 ? null : nm.get(o.designatedBuyer) ?? o.designatedBuyer })), trades: await named(await trades()) };
+  });
+  get('/orders/:id/rofr', async (_u, req) => { const ps = new Map((await people()).map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`])); return (await read<any[]>('ShareExchange', 'rofrParties', [BigInt(intId(req.params.id))])).map((x) => ({ name: ps.get(x.investorId) ?? x.investorId, holding: x.holding, subscribed: x.subscribed, responded: x.responded })); }, 'compliance', 'director');
+  post('/trading/pause', ['compliance'], async (u, b) => { const x = await send(await signer(u), 'ShareExchange', 'pauseTrading', []); await audit(u.id, '暂停交易', { reason: str(b.reason, '暂停原因', 300) }); return { tx: x.hash }; });
+
+  // ---------- 资金 ----------
+  get('/cash', async (u) => {
+    const [ds, wds, ps, vouchers, last, recs, company, halted] = await Promise.all([q('SELECT * FROM deposits ORDER BY id DESC'), withdrawals(), people(), read<bigint>('CashVoucher', 'totalVouchers'),
+      read<bigint>('CashVoucher', 'lastReconciledAt'), events('CashVoucher', 'Reconciled'), read<Hex>('CashVoucher', 'companyAccount'), read<boolean>('CashVoucher', 'halted')]);
+    const nm = new Map<string, string>([...ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`] as [string, string]), [company, '公司账户']]);
+    const debts = (await Promise.all(ps.filter((p) => p.status === 'approved').map(async (p) => ({ account: p.investorId, name: nm.get(p.investorId), debt: await read<bigint>('CashVoucher', 'debtOf', [p.investorId]) })))).filter((d) => d.debt > 0n);
+    return { halted, vouchers, lastReconciledAt: Number(last), companyBalance: await read<bigint>('CashVoucher', 'availableOf', [company]), debts,
+      reconciliations: recs.map((e) => ({ ts: e.ts, ...e.args })).reverse(),
+      deposits: ds.map((d) => ({ id: d.id, name: nm.get(d.account) ?? d.account, payer: open(d.payer_enc),
+        // 复核人必须独立录入，所以不把出纳录入的金额和流水号发给他
+        ...(u.role === 'treasury_reviewer' && d.status === 'proposed' ? { amount: null, bankRef: null } : { amount: d.amount, bankRef: open(d.bank_ref_enc) }),
+        status: d.status, note: d.note, createdAt: d.created_at, treasurerId: d.treasurer_id })),
+      withdrawals: wds.map((w) => ({ ...w, name: nm.get(w.account) ?? w.account })) };
+  }, 'treasurer', 'treasury_reviewer', 'reconciler', 'director', 'compliance');
+  const nameHashOf = async (d: any): Promise<[string, string]> => {
+    if (!d.investor_ref) return [(await getMeta('company_name'))!, (await getMeta('bank_salt'))!];
+    const p = await byId(d.investor_ref); return [p.pii.name, p.salt];
+  };
+  post('/deposits', ['treasurer'], async (u, b) => { // 公司打入托管账户的款项（分红注资等）
+    await q("INSERT INTO deposits(account,amount,payer_enc,bank_ref_enc,status,note,treasurer_id) VALUES ($1,$2,$3,$4,'declared',$5,$6)",
+      [await read<Hex>('CashVoucher', 'companyAccount'), cents(b.amount).toString(), seal(str(b.payer, '付款户名')), seal(str(b.bankRef, '银行流水号', 80)), COMPANY, u.id]);
+  }, false);
+  post('/deposits/:id/propose', ['treasurer'], async (u, b, a) => {
+    const d = (await one('SELECT * FROM deposits WHERE id=$1', [intId(a.id)])) ?? fail('记录不存在', 'NOT_FOUND', 404);
+    if (d.status !== 'declared') fail('这笔入金已处理', 'CLOSED', 409);
+    // 以出纳在银行流水上看到的为准，而不是股东自报的
+    const ref = str(b.bankRef, '银行流水号', 80), payer = str(b.payer, '付款户名'), amount = cents(b.amount), h = await bankRefHash(ref);
+    const [, salt] = await nameHashOf(d);
+    const dup = await one('SELECT id FROM deposits WHERE bank_ref=$1 AND id<>$2', [h, d.id]);
+    if (dup) fail('这个银行流水号已经录入过', 'DuplicateReference', 409);
+    await q('UPDATE deposits SET bank_ref=$2, bank_ref_enc=$3, payer_enc=$4, amount=$5, treasurer_id=$6 WHERE id=$1', [d.id, h, seal(ref), seal(payer), amount.toString(), u.id]);
+    try { return { tx: (await send(await signer(u), 'CashVoucher', 'proposeDeposit', [h, d.account, amount, saltedHash(salt, normName(payer))])).hash }; }
+    catch (e: any) { if (e.code !== 'TX_PENDING') await q("UPDATE deposits SET bank_ref=NULL WHERE id=$1 AND status='declared'", [d.id]); throw e; }
+  });
+  post('/deposits/:id/drop', ['treasurer'], async (u, b, a) => { if (!(await one("UPDATE deposits SET status='dropped', note=$2, treasurer_id=$3 WHERE id=$1 AND status='declared' AND bank_ref IS NULL RETURNING id", [intId(a.id), str(b.reason, '原因', 200), u.id]))) fail('这笔入金已处理', 'CLOSED', 409); });
+  post('/deposits/:id/confirm', ['treasury_reviewer'], async (u, b, a) => {
+    const d = (await one('SELECT * FROM deposits WHERE id=$1', [intId(a.id)])) ?? fail('记录不存在', 'NOT_FOUND', 404);
+    if (d.status !== 'proposed') fail('这笔入金不在待复核状态', 'CLOSED', 409);
+    // 复核人对照银行流水独立录入金额和流水号
+    if (cents(b.amount) !== BigInt(d.amount) || (await bankRefHash(str(b.bankRef, '银行流水号', 80))) !== d.bank_ref) fail('你录入的金额或流水号与出纳录入的不一致，请核对银行流水', 'MISMATCH', 409);
+    const [name, salt] = await nameHashOf(d);
+    const x = await send(await signer(u), 'CashVoucher', 'confirmDeposit', [d.bank_ref, saltedHash(salt, normName(name))]);
+    await q('UPDATE deposits SET reviewer_id=$2 WHERE id=$1', [d.id, u.id]);
+    return { tx: x.hash };
+  });
+  post('/deposits/:id/reject', ['treasury_reviewer'], async (u, b, a) => {
+    const d = (await one("SELECT * FROM deposits WHERE id=$1 AND status='proposed'", [intId(a.id)])) ?? fail('这笔入金不在待复核状态', 'CLOSED', 409);
+    const x = await send(await signer(u), 'CashVoucher', 'rejectDeposit', [d.bank_ref]);
+    await q('UPDATE deposits SET reviewer_id=$2, note=$3 WHERE id=$1', [d.id, u.id, str(b.reason, '驳回原因', 200)]);
+    return { tx: x.hash };
+  });
+  const pendingWd = async (id: unknown) => (await withdrawals()).find((w) => w.id === String(id) && w.status === 'pending') ?? fail('这笔出金不在处理中', 'CLOSED', 409);
+  post('/withdrawals/:id/paid', ['treasurer'], async (u, b, a) => {
+    const w = await pendingWd(a.id), ref = str(b.bankRef, '付款流水号', 80);
+    await q('INSERT INTO withdrawals(request_id,bank_ref_enc,bank_ref,paid_by,paid_at) VALUES ($1,$2,$3,$4,now()) ON CONFLICT (request_id) DO UPDATE SET bank_ref_enc=$2, bank_ref=$3, paid_by=$4, paid_at=now()', [w.id, seal(ref), await bankRefHash(ref), u.id]);
+    await audit(u.id, '登记出金付款', { requestId: w.id });
+  });
+  post('/withdrawals/:id/complete', ['treasury_reviewer'], async (u, b, a) => {
+    const w = await pendingWd(a.id), r = await one('SELECT * FROM withdrawals WHERE request_id=$1', [w.id]);
+    if (!r?.bank_ref) fail('出纳尚未登记付款', 'NOT_PAID', 409);
+    if ((await bankRefHash(str(b.bankRef, '付款流水号', 80))) !== r!.bank_ref) fail('你录入的付款流水号与出纳登记的不一致', 'MISMATCH', 409);
+    return { tx: (await send(await signer(u), 'CashVoucher', 'completeWithdrawal', [BigInt(w.id), r!.bank_ref])).hash };
+  });
+  post('/withdrawals/:id/fail', ['treasury_reviewer'], async (u, _b, a) => ({ tx: (await send(await signer(u), 'CashVoucher', 'failWithdrawal', [BigInt((await pendingWd(a.id)).id)])).hash }));
+  post('/reconcile', ['reconciler'], async (u, b) => ({ tx: (await send(await signer(u), 'CashVoucher', 'reconcile', [cents(b.custodyBalance, '托管账户余额'), await document(b.statementHash, '银行对账单')])).hash }));
+
+  // ---------- 分红 ----------
+  get('/dividends', async () => {
+    const [ds, ps, company] = await Promise.all([distributions(), people(), read<Hex>('CashVoucher', 'companyAccount')]);
+    const nm = new Map(ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`]));
+    const list = await Promise.all(ds.map(async (d) => {
+      if (d.status !== 'finalized' && d.status !== 'open') return { ...d, holders: [] };
+      const ids = await read<Hex[]>('ShareToken', 'holdersAt', [d.recordAt - 1]);
+      return { ...d, holders: await Promise.all(ids.map(async (i) => {
+        const [shares, claimed] = await Promise.all([read<bigint>('ShareToken', 'balanceOfInvestorAt', [i, d.recordAt - 1]), read<boolean>('DividendDistributor', 'isClaimed', [BigInt(d.id), i])]);
+        return { investorId: i, name: nm.get(i) ?? i, shares, claimed, amount: (d.total * shares) / d.totalShares };
+      })) };
+    }));
+    return { list, companyBalance: await read<bigint>('CashVoucher', 'availableOf', [company]), carry: await read<bigint>('DividendDistributor', 'carry') };
+  });
+  post('/dividends/:id/fund', ['treasurer'], async (u, _b, a) => {
+    const id = BigInt(intId(a.id)), d = await read('DividendDistributor', 'getDistribution', [id]), carry = await read<bigint>('DividendDistributor', 'carry');
+    return { tx: (await send(await signer(u), 'DividendDistributor', 'fund', [id, d.total > carry ? d.total - carry : 0n])).hash };
+  });
+  post('/dividends/:id/pay', ['treasurer'], async (u, _b, a) => {
+    const id = BigInt(intId(a.id)), d = await read('DividendDistributor', 'getDistribution', [id]);
+    const ids = await read<Hex[]>('ShareToken', 'holdersAt', [Number(d.recordAt) - 1]);
+    const left = (await Promise.all(ids.map(async (i) => [i, await read<boolean>('DividendDistributor', 'isClaimed', [id, i])] as const))).filter((x) => !x[1]).map((x) => x[0]);
+    if (!left.length) fail('所有股东都已领取', 'DONE', 409);
+    return { tx: (await send(await signer(u), 'DividendDistributor', 'payBatch', [id, left])).hash };
+  });
+
+  // ---------- 案件：冻结、换钱包、特殊划转、质押 ----------
+  const KIND = ['绑定新钱包', '更换钱包', '特殊划转', '解冻', '质押登记', '解除质押'], CST = ['none', 'proposed', 'executed', 'rejected', 'expired'];
+  get('/cases', async () => {
+    const [evs, reqs, ps, wm, fr] = await Promise.all([events('CaseController', 'CaseProposed'), q('SELECT w.*, i.member_no FROM wallet_requests w JOIN investors i ON i.user_id=w.user_id ORDER BY w.id DESC'), people(), walletMap(), events('CaseController', 'InvestorFrozenByCompliance', 'AmountFrozenByCompliance')]);
+    const nm = new Map(ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`]));
+    const props = new Map((await q("SELECT id, status, detail FROM gov_proposals WHERE kind='case'")).map((r) => [r.detail.caseId, r]));
+    return { cases: (await Promise.all(evs.map(async (e) => { const c = await read('CaseController', 'getCase', [e.args.caseId]); return { id: e.args.caseId, kind: KIND[Number(c.kind)], status: CST[Number(c.status)], ts: e.ts, executableAt: Number(c.executableAt), expiresAt: Number(c.expiresAt), evidenceHash: c.evidenceHash, proposalId: props.get(e.args.caseId)?.id ?? null, summary: props.get(e.args.caseId)?.detail.summary ?? '' }; }))).reverse(),
+      requests: reqs.map((r) => ({ id: r.id, memberNo: r.member_no, reason: r.reason, status: r.status, oldWallet: r.old_wallet, newWallet: r.new_wallet, createdAt: r.created_at })),
+      freezes: fr.map((e) => ({ ts: e.ts, name: nm.get(e.args.investorId ?? wm.get(e.args.wallet?.toLowerCase())) ?? '', amount: e.args.amount ?? null, evidenceHash: e.args.evidenceHash })).reverse() };
+  });
+  const activeWallet = async (id: unknown) => { const p = await byId(id); const w = await one('SELECT address FROM wallets WHERE user_id=$1 AND active', [p.userId]); return { p, wallet: getAddress(w?.address ?? fail('该股东没有可用钱包', 'NO_WALLET', 409)) }; };
+  post('/cases/freeze', ['compliance'], async (u, b) => {
+    const ev = await document(b.evidenceHash, '依据文件'), { p, wallet } = await activeWallet(b.investor);
+    const x = b.amount ? await send(await signer(u), 'CaseController', 'freezeAmount', [wallet, qty(b.amount, '冻结数量'), ev]) : await send(await signer(u), 'CaseController', 'freezeInvestor', [p.investorId, ev]);
+    await audit(u.id, '冻结', { memberNo: p.memberNo, amount: b.amount ?? null });
+    return { tx: x.hash };
+  });
+  post('/cases', ['compliance'], async (u, b) => {
+    const ev = await document(b.evidenceHash, '依据文件'), s = await signer(u);
+    let fn: string, args: unknown[], summary: string, reqId: number | null = null;
+    switch (b.kind) {
+      case 'replace': {
+        const r = (await one("SELECT w.*, i.member_no FROM wallet_requests w JOIN investors i ON i.user_id=w.user_id WHERE w.id=$1 AND w.status='requested'", [intId(b.requestId)])) ?? fail('换钱包申请不存在或已处理', 'CLOSED', 409);
+        reqId = r.id; fn = 'proposeReplaceWallet'; args = [r.old_wallet, r.new_wallet, ev]; summary = `${r.member_no} 更换钱包：${r.old_wallet} → ${r.new_wallet}`; break;
+      }
+      case 'transfer': {
+        const from = await activeWallet(b.investor), to = Array.isArray(b.to) && b.to.length ? await Promise.all(b.to.map(async (x: any) => ({ ...(await activeWallet(x.investor)), amount: qty(x.amount) }))) : fail('请填写受让方');
+        fn = 'proposeForcedTransfer'; args = [from.wallet, to.map((x: any) => x.wallet), to.map((x: any) => x.amount), ev];
+        summary = `${from.p.memberNo} 特殊划转给 ${to.map((x: any) => `${x.p.memberNo} ${x.amount} 枚`).join('、')}`; break;
+      }
+      case 'unfreeze': {
+        const { p, wallet } = await activeWallet(b.investor); fn = 'proposeUnfreeze';
+        // 整户冻结和按数量冻结是两回事：前者用零地址表示，后者传解冻后仍冻结的数量
+        if (b.scope === 'amount') { const left = b.amount ? qty(b.amount) : 0n; args = [p.investorId, wallet, left, ev]; summary = `${p.memberNo} 减少冻结数量至 ${left} 枚`; }
+        else { args = [p.investorId, zeroAddress, 0n, ev]; summary = `${p.memberNo} 解除整户冻结`; }
+        break;
+      }
+      case 'pledge': { const { p, wallet } = await activeWallet(b.investor), n = qty(b.amount), name = str(b.pledgee, '质权人'); fn = 'proposePledge'; args = [wallet, n, saltedHash((await getMeta('bank_salt'))!, normName(name)), ev]; summary = `${p.memberNo} 质押 ${n} 枚，质权人 ${name}`; break; }
+      case 'release': { const n = qty(b.amount); fn = 'proposeReleasePledge'; args = [hash32(b.pledgeId, '质押编号'), n, ev]; summary = `解除质押 ${n} 枚（编号 ${b.pledgeId}）`; break; }
+      default: return fail('案件类型无效');
+    }
+    const x = await send(s, 'CaseController', fn, args), caseId = (await eventOf(x.hash, 'CaseController', 'CaseProposed')).caseId;
+    if (reqId) await q("UPDATE wallet_requests SET status='proposed', case_id=$2 WHERE id=$1", [reqId, caseId]);
+    await audit(u.id, '发起案件', { caseId, summary });
+    return { caseId, tx: x.hash, summary };
+  });
+  post('/cases/:id/reject', ['compliance'], async (u, _b, a) => ({ tx: (await send(await signer(u), 'CaseController', 'rejectCase', [hash32(a.id, '案件编号')])).hash }));
+
+  // ---------- 治理 ----------
+  get('/proposals', async (u) => {
+    const info = await safeInfo(), rows = await q('SELECT p.*, u.display_name AS by FROM gov_proposals p LEFT JOIN users u ON u.id=p.created_by ORDER BY p.id DESC');
+    const sigs = await q('SELECT s.proposal_id, s.nonce, s.user_id, u.display_name AS name FROM gov_signatures s JOIN users u ON u.id=s.user_id');
+    return { threshold: info.threshold, owners: info.owners.length, items: rows.map((p) => {
+      const cur = sigs.filter((s) => s.proposal_id === p.id && (p.status === 'executed' || s.nonce === info.nonce.toString()));
+      return { id: p.id, kind: p.kind, title: p.title, detail: p.detail, status: p.status, error: p.error, tx: p.tx_hash, by: p.by, createdAt: p.created_at, evidenceHash: p.evidence_hash,
+        signed: [...new Set(cur.map((s) => s.name))], mine: cur.some((s) => s.user_id === u.id), stale: p.status === 'open' && !cur.length && sigs.some((s) => s.proposal_id === p.id) };
+    }) };
+  });
+  post('/proposals', ['director', 'compliance', 'treasurer'], async (u, b) => {
+    const ev = b.evidenceHash ? await document(b.evidenceHash, '决议文件') : undefined;
+    const needEv = () => ev ?? fail('请上传决议文件');
+    const p = await build(b, needEv);
+    return { id: await propose(u.id, { evidence: ev, ...p }) };
+  });
+  post('/proposals/:id/sign', ['director'], async (u, _b, a) => govSign(intId(a.id), u.id));
+  post('/proposals/:id/cancel', ['director', 'compliance', 'treasurer'], async (u, _b, a) => { if (!(await one("UPDATE gov_proposals SET status='cancelled', closed_at=now() WHERE id=$1 AND status='open' AND created_by=$2 RETURNING id", [intId(a.id), u.id]))) fail('只有发起人可以撤回未执行的提案', 'FORBIDDEN', 403); });
+
+  type Built = Omit<Parameters<typeof propose>[1], 'evidence'>;
+  /** 提案只能从这张清单里选，不接受任意目标和调用数据 */
+  async function build(b: any, needEv: () => Hex): Promise<Built> {
+    const yuan = (v: bigint) => `${v / 100n}.${String(v % 100n).padStart(2, '0')}`;
+    switch (b.kind) {
+      case 'band': { const bps = Number(b.bps); if (!Number.isInteger(bps) || bps < 1 || bps > 3000) fail('浮动比例须在 0.01% 至 30% 之间'); return { kind: 'band', title: `价格浮动区间改为 ±${bps / 100}%`, detail: { bps }, contract: 'NavOracle', fn: 'scheduleBand', args: [bps] }; }
+      case 'rofr': { const s = Number(b.noticeSeconds); if (!Number.isInteger(s) || s < 1 || s > 60 * 86400) fail('通知期须在 60 天以内'); return { kind: 'rofr', title: `${b.enabled === true ? '开启' : '关闭'}优先购买权，通知期 ${s >= 86400 ? s / 86400 + ' 天' : s + ' 秒'}`, detail: { enabled: b.enabled === true, noticeSeconds: s }, contract: 'ShareExchange', fn: 'setRofrConfig', args: [b.enabled === true, BigInt(s)] }; }
+      case 'cap': { const n = qty(b.max, '人数上限'); return { kind: 'cap', title: `股东人数上限改为 ${n} 人`, detail: { max: n.toString() }, contract: 'ShareToken', fn: 'setMaxHolders', args: [n] }; }
+      case 'resumeTrading': return { kind: b.kind, title: '恢复交易', detail: {}, contract: 'ShareExchange', fn: 'resumeTrading', args: [] };
+      case 'resumeCash': return { kind: b.kind, title: '恢复资金结算', detail: {}, contract: 'CashVoucher', fn: 'resume', args: [] };
+      case 'dividend': {
+        const total = cents(b.total, '分红总额'), at = ts(b.recordAt, '基准时点'), h = needEv(), name = str(b.name, '分红名称', 60);
+        return { kind: 'dividend', title: `${name}:总额 ${yuan(total)}`, detail: { name, total: total.toString(), recordAt: at, resolutionHash: h }, contract: 'DividendDistributor', fn: 'approveDistribution', args: [total, BigInt(at), h] };
+      }
+      case 'dividendCancel': { const id = intId(b.id); return { kind: b.kind, title: `取消第 ${id} 次分红`, detail: { id }, contract: 'DividendDistributor', fn: 'cancel', args: [BigInt(id)] }; }
+      case 'case': {
+        const id = hash32(b.caseId, '案件编号'), c = await read('CaseController', 'getCase', [id]);
+        // 标题里的摘要以本系统发起时的记录为准
+        const s = (await q("SELECT detail FROM audit WHERE action='发起案件'")).find((r) => r.detail.caseId === id)?.detail.summary ?? '';
+        return { kind: 'case', title: `执行案件「${KIND[Number(c.kind)]}」${s ? ':' + s : ''}`, detail: { caseId: id, summary: s }, contract: 'CaseController', fn: 'executeCase', args: [id] };
+      }
+      case 'reverseDeposit': { const d = (await one("SELECT * FROM deposits WHERE id=$1 AND status='confirmed'", [intId(b.id)])) ?? fail('只能撤销已入账的入金', 'CLOSED', 409); return { kind: b.kind, title: `撤销入金 #${d.id}，金额 ${yuan(BigInt(d.amount))}`, detail: { id: d.id }, contract: 'CashVoucher', fn: 'reverseDeposit', args: [d.bank_ref] }; }
+      case 'clearDebt': { const p = (await people()).find((x) => x.investorId === b.account) ?? fail('股东不存在'), amt = cents(b.amount); return { kind: b.kind, title: `清理 ${p.memberNo} 的欠款 ${yuan(amt)}`, detail: { memberNo: p.memberNo, amount: amt.toString() }, contract: 'CashVoucher', fn: 'clearDebt', args: [p.investorId, amt, needEv()] }; }
+      default: return fail('提案类型无效');
+    }
+  }
+
+  // ---------- 日志 ----------
+  get('/events', async (_u, req) => {
+    const before = Number(req.query.before) || Number.MAX_SAFE_INTEGER;
+    return { chain: await q('SELECT block, log_index, ts, tx_hash, contract, name, args FROM events WHERE block < $1 ORDER BY block DESC, log_index DESC LIMIT 100', [before]),
+      audit: await q('SELECT a.id, a.action, a.detail, a.created_at, u.display_name AS who, u.role FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100'),
+      failed: await q("SELECT t.id, t.contract, t.fn, t.error, t.created_at, u.display_name AS who FROM tx_log t LEFT JOIN users u ON u.id=t.user_id WHERE t.status='failed' ORDER BY t.id DESC LIMIT 50") };
+  });
+  app.get('/api/admin/events.csv', { preHandler: need(...STAFF) }, async (req, reply) => {
+    await audit(req.user.id, '导出链上日志');
+    const rows = await q('SELECT * FROM events ORDER BY block, log_index');
+    return reply.type('text/csv; charset=utf-8').header('content-disposition', 'attachment; filename="chain-events.csv"').send(csv([['区块', '序号', '时间', '合约', '事件', '参数', '交易哈希'], ...rows.map((e) => [e.block, e.log_index, new Date(Number(e.ts) * 1000).toISOString(), e.contract, e.name, JSON.stringify(e.args), e.tx_hash])]));
+  });
+}
+

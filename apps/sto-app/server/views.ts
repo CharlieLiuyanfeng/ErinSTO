@@ -1,0 +1,132 @@
+import type { Hex } from 'viem';
+import { dep, has, nowOnChain, read } from './chain.ts';
+import { events, type Ev } from './indexer.ts';
+import { one, q, type Row } from './db.ts';
+import { open } from './crypto.ts';
+
+export const ZERO32 = ('0x' + '0'.repeat(64)) as Hex;
+export const ORDER_STATUS = ['none', 'rofr', 'open', 'filled', 'cancelled', 'expired', 'expired_band'] as const;
+export interface Pii { name: string; idNumber: string; contact: string; beneficialOwner?: string }
+export interface Person { id: number; userId: number; memberNo: string; investorId: Hex; kind: string; pii: Pii; status: string; kycExpiry: number; salt: string }
+
+export const toPerson = (r: Row): Person => ({ id: r.id, userId: r.user_id, memberNo: r.member_no ?? '', investorId: r.investor_id, kind: r.kind, pii: JSON.parse(open(r.pii_enc)), status: r.status, kycExpiry: Number(r.kyc_expiry), salt: r.salt });
+export const people = async () => (await q('SELECT * FROM investors ORDER BY id')).map(toPerson);
+export const personOfUser = async (userId: number) => { const r = await one('SELECT * FROM investors WHERE user_id=$1', [userId]); return r ? toPerson(r) : undefined; };
+
+/** 钱包 → 股东编号,来自链上绑定事件 */
+export async function walletMap(): Promise<Map<string, Hex>> {
+  const m = new Map<string, Hex>();
+  for (const e of await events('IdentityRegistry', 'InvestorRegistered', 'WalletBound')) m.set(e.args.wallet.toLowerCase(), e.args.investorId);
+  return m;
+}
+
+export async function market() {
+  const [state, version, paused, holderCount, maxHolders, supply, now, rofr, halted, bandBps, timing, tokenPaused, currency] = await Promise.all([
+    read<number>('NavOracle', 'state'), read<bigint>('NavOracle', 'currentVersion'), read<boolean>('ShareExchange', 'tradingPaused'),
+    read<bigint>('ShareToken', 'holderCount'), read<bigint>('ShareToken', 'maxHolders'), read<bigint>('ShareToken', 'totalSupply'), nowOnChain(),
+    read<[boolean, bigint]>('ShareExchange', 'rofrConfig'), read<boolean>('CashVoucher', 'halted'), read<number>('NavOracle', 'bandBps'),
+    read<[bigint, bigint]>('NavOracle', 'timing'), read<boolean>('ShareToken', 'paused').catch(() => false), read<Hex>('CashVoucher', 'currencyCode')]);
+  const v = version > 0n ? await read('NavOracle', 'getVersion', [version]) : null;
+  return {
+    navState: Number(state), version: version.toString(), price: v && { navId: v.navId, navPerToken: v.navPerToken, minPrice: v.minPrice, maxPrice: v.maxPrice, bandBps: v.bandBps, startedAt: Number(v.startedAt), expiresAt: Number(v.expiresAt) },
+    paused, tokenPaused, halted, holderCount: Number(holderCount), maxHolders: Number(maxHolders), supply, now, bandBps: Number(bandBps),
+    rofr: { enabled: rofr[0], noticePeriod: Number(rofr[1]) }, timing: { notice: Number(timing[0]), validity: Number(timing[1]) },
+    currency: Buffer.from(currency.slice(2), 'hex').toString('ascii').replace(/\0/g, ''),
+    tradable: Number(state) === 1 && !paused && !tokenPaused && !halted, chainId: dep.chainId,
+  };
+}
+
+export interface OrderView { id: number; seller: Hex; sellerId: Hex; designatedBuyer: Hex; amount: bigint; remaining: bigint; price: bigint; rofrEndsAt: number; expiresAt: number; allOrNone: boolean; status: typeof ORDER_STATUS[number]; closedOnChain: boolean; createdAt: number }
+const finished = new Map<string, OrderView>(); // 已写入终态的挂单不再变化
+export async function orders(): Promise<OrderView[]> {
+  const n = Number(await read<bigint>('ShareExchange', 'orderCount'));
+  const [wm, created, closed] = await Promise.all([walletMap(), events('ShareExchange', 'OrderCreated'), events('ShareExchange', 'OrderClosed')]);
+  const at = new Map(created.map((e) => [Number(e.args.orderId), e.ts]));
+  const shut = new Set(closed.map((e) => Number(e.args.orderId)));
+  return Promise.all(Array.from({ length: n }, async (_, i) => {
+    const id = i + 1, k = dep.contracts.ShareExchange + ':' + id;
+    const hit = finished.get(k); if (hit) return hit;
+    const [o, s] = await Promise.all([read('ShareExchange', 'getOrder', [BigInt(id)]), read<number>('ShareExchange', 'orderStatus', [BigInt(id)])]);
+    const status = ORDER_STATUS[Number(s)];
+    const v: OrderView = { id, seller: o.seller, sellerId: wm.get(o.seller.toLowerCase()) ?? ZERO32, designatedBuyer: o.designatedBuyer, amount: o.amount, remaining: o.remaining, price: o.price,
+      rofrEndsAt: Number(o.rofrEndsAt), expiresAt: Number(o.expiresAt), allOrNone: o.allOrNone, status, closedOnChain: shut.has(id) || status === 'filled', createdAt: at.get(id) ?? 0 };
+    if (shut.has(id) || status === 'filled') finished.set(k, v);
+    return v;
+  }));
+}
+
+export interface Trade { orderId: number; ts: number; seller: Hex; buyer: Hex; amount: string; price: string; payment: string; priceVersion: string; tx: string }
+export async function trades(): Promise<Trade[]> {
+  const [fills, created, wm] = await Promise.all([events('ShareExchange', 'OrderFilled'), events('ShareExchange', 'OrderCreated'), walletMap()]);
+  const seller = new Map(created.map((e) => [e.args.orderId, e.args.seller]));
+  const who = (w?: string) => (w && wm.get(w.toLowerCase())) || ZERO32;
+  return fills.map((e) => ({ orderId: Number(e.args.orderId), ts: e.ts, seller: who(seller.get(e.args.orderId)), buyer: who(e.args.buyer), amount: e.args.amount, price: e.args.price, payment: e.args.payment, priceVersion: e.args.priceVersion, tx: e.tx_hash })).reverse();
+}
+
+export async function navHistory() {
+  const [vs, reports] = await Promise.all([events('NavOracle', 'PriceVersionCreated'),
+    q('SELECT r.id,r.period,r.report_hash,r.cutoff_at,r.effective_at,r.nav_total,r.status,r.nav_id,r.auditor_sig IS NOT NULL AS signed,d.name AS file FROM nav_reports r JOIN documents d ON d.hash=r.report_hash ORDER BY r.id DESC')]);
+  const [subs, revs, bands] = await Promise.all([events('NavOracle', 'NavSubmitted'), events('NavOracle', 'NavReviewed'), events('NavOracle', 'BandScheduled')]);
+  return {
+    versions: vs.map((e) => ({ ...e.args, ts: e.ts })).reverse(),
+    reports: reports.map((r): Row => ({ ...r, cutoff_at: Number(r.cutoff_at), effective_at: Number(revs.findLast((e) => e.args.navId === r.nav_id)?.args.effectiveAt ?? r.effective_at) })),
+    chainNavs: subs.map((e) => ({ ...e.args, ts: e.ts })), bands: bands.map((e) => ({ ...e.args, ts: e.ts })).reverse(),
+  };
+}
+
+const DIST = ['none', 'approved', 'finalized', 'open', 'cancelled'];
+export async function distributions() {
+  if (!has('DividendDistributor')) return [];
+  const n = Number(await read<bigint>('DividendDistributor', 'distributionCount'));
+  const titles = new Map((await q("SELECT detail FROM gov_proposals WHERE kind='dividend'")).map((r) => [r.detail.resolutionHash, r.detail.name]));
+  const all = await Promise.all(Array.from({ length: n }, async (_, i) => {
+    const id = i + 1, d = await read('DividendDistributor', 'getDistribution', [BigInt(id)]);
+    return { id, name: titles.get(d.resolutionHash) ?? `第 ${id} 次分红`, resolutionHash: d.resolutionHash as Hex, recordAt: Number(d.recordAt), total: d.total as bigint, totalShares: d.totalShares as bigint, paid: d.paid as bigint, carryIn: d.carryIn as bigint, status: DIST[Number(d.status)] };
+  }));
+  return all.reverse();
+}
+
+/** 某股东的资金流水,由链上事件还原 */
+export async function cashLedger(account: Hex) {
+  const names = ['Paid', 'DepositConfirmed', 'DepositReversed', 'WithdrawalRequested', 'WithdrawalClosed', 'FundsLocked', 'FundsReleased'];
+  const evs = await events('CashVoucher', ...names);
+  const wd = new Map(evs.filter((e) => e.name === 'WithdrawalRequested').map((e) => [e.args.requestId, e.args]));
+  const depo = new Map(evs.filter((e) => e.name === 'DepositConfirmed').map((e) => [e.args.bankRef, e.args]));
+  const out: { ts: number; what: string; amount: string; tx: string }[] = [];
+  const add = (e: Ev, what: string, amount: string) => out.push({ ts: e.ts, what, amount, tx: e.tx_hash });
+  for (const e of evs) {
+    const a = e.args;
+    if (e.name === 'Paid' && a.from === account) add(e, '付款', '-' + a.amount);
+    if (e.name === 'Paid' && a.to === account) add(e, '收款', a.amount);
+    if (e.name === 'DepositConfirmed' && a.account === account) add(e, '入金到账', a.amount);
+    if (e.name === 'DepositReversed' && depo.get(a.bankRef)?.account === account) add(e, '入金被银行撤销', '-' + a.burned);
+    if (e.name === 'WithdrawalClosed' && Number(a.status) === 2 && wd.get(a.requestId)?.account === account) add(e, '出金完成', '-' + wd.get(a.requestId)!.amount);
+  }
+  return out.reverse();
+}
+const WD = ['none', 'pending', 'completed', 'failed'];
+export async function withdrawals() {
+  const [req, closed, off] = await Promise.all([events('CashVoucher', 'WithdrawalRequested'), events('CashVoucher', 'WithdrawalClosed'), q('SELECT * FROM withdrawals')]);
+  const done = new Map(closed.map((e) => [e.args.requestId, e])), info = new Map(off.map((r) => [r.request_id, r]));
+  return req.map((e) => ({ id: e.args.requestId as string, account: e.args.account as Hex, amount: e.args.amount as string, ts: e.ts,
+    status: WD[Number(done.get(e.args.requestId)?.args.status ?? 1)], closedAt: done.get(e.args.requestId)?.ts ?? null, paid: Boolean(info.get(e.args.requestId)?.bank_ref), paidBy: info.get(e.args.requestId)?.paid_by ?? null })).reverse();
+}
+/** 所有合约持仓名册;at 为空表示当前 */
+export async function register(at?: number) {
+  const [ps, wm] = await Promise.all([people(), walletMap()]);
+  const ids = at ? await read<Hex[]>('ShareToken', 'holdersAt', [at]) : await read<Hex[]>('ShareToken', 'holders');
+  const supply = at ? await read<bigint>('ShareToken', 'totalSupplyAt', [at]) : await read<bigint>('ShareToken', 'totalSupply');
+  const byId = new Map(ps.map((p) => [p.investorId, p]));
+  const wallets = (id: Hex) => [...wm].filter(([, v]) => v === id).map(([w]) => w as Hex);
+  const rows = await Promise.all(ids.map(async (id) => {
+    const p = byId.get(id);
+    const balance = await (at ? read<bigint>('ShareToken', 'balanceOfInvestorAt', [id, at]) : read<bigint>('ShareToken', 'balanceOfInvestor', [id]));
+    const base = { investorId: id, memberNo: p?.memberNo ?? '', name: p?.pii.name ?? '(未匹配档案)', kind: p?.kind ?? '', balance };
+    if (at) return { ...base, locked: 0n, pledged: 0n, frozen: 0n, isFrozen: false };
+    const enc = await Promise.all(wallets(id).map((w) => read<[bigint, bigint, bigint]>('ShareToken', 'encumbrancesOf', [w])));
+    const sum = (i: number) => enc.reduce((a, e) => a + e[i], 0n);
+    return { ...base, locked: sum(0), pledged: sum(1), frozen: sum(2), isFrozen: await read<boolean>('ShareToken', 'isInvestorFrozen', [id]) };
+  }));
+  rows.sort((a, b) => (a.balance < b.balance ? 1 : a.balance > b.balance ? -1 : a.memberNo.localeCompare(b.memberNo)));
+  return { supply, rows };
+}

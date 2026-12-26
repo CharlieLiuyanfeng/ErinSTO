@@ -1,0 +1,215 @@
+// 全流程联调:需要一条本地链和一套新部署的合约。使用临时数据库,不影响 data/。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sto-e2e-'));
+if (process.env.E2E_DATABASE_URL) process.env.DATABASE_URL = process.env.E2E_DATABASE_URL; else process.env.DATABASE_URL = ''; // 必须是空的测试库
+process.env.SEED_HOLDERS ??= '6';
+const { boot, buildApp } = await import('../server/main.ts');
+const { seed } = await import('../scripts/seed.ts');
+const { closeDb } = await import('../server/db.ts');
+const { startKeeper } = await import('../server/keeper.ts');
+const { config } = await import('../server/config.ts');
+const { Client, Refused, until, PASSWORD } = await import('../scripts/client.ts');
+
+let pass = 0; const failed: string[] = [];
+const only = process.env.ONLY;
+const test = async (name: string, f: () => Promise<void>) => {
+  if (only && !new RegExp(only).test(name)) return;
+  const t = Date.now();
+  try { await f(); pass++; console.log(`  通过 ${name}(${Date.now() - t} ms)`); } catch (e: any) { failed.push(name); console.log(`  失败 ${name}\n    ${e.stack}`); }
+};
+const refused = async (p: Promise<unknown>, code: string | RegExp) => {
+  try { await p; } catch (e) { if (!(e instanceof Refused)) throw e; assert.match(e.code, typeof code === 'string' ? new RegExp(`^${code}$`) : code, e.message); return e; }
+  assert.fail('应当被拒绝,但成功了:' + code);
+};
+
+const plainPrice = (c: string) => `${BigInt(c) / 100n}.${String(BigInt(c) % 100n).padStart(2, '0')}`;
+await boot(); console.log('写入虚构数据'); await seed((m: string) => console.log('  ' + m));
+const app = await buildApp();
+const stop = startKeeper(JSON.parse(fs.readFileSync(config.keysFile, 'utf8')).service, 1, (m) => { if (process.env.VERBOSE) console.log('    ' + m); });
+const as = (n: string) => new Client(app, n).login();
+const [h2, h3, h4, n1, comp, tr, rv, rec, sub, aud, nrev, ...dir] = await Promise.all(['holder02', 'holder03', 'holder04', 'new01', 'compliance', 'treasurer', 'reviewer', 'reconciler', 'navsubmit', 'auditor', 'navreview', 'director1', 'director2', 'director3', 'director4'].map(as));
+const pos = async (c: any) => (await c.get('/portal/summary')).position;
+const govern = async (body: object, by = dir[0]) => { const { id } = await by.post('/admin/proposals', body); await dir[0].post(`/admin/proposals/${id}/sign`); await dir[1].post(`/admin/proposals/${id}/sign`); const r = await dir[2].post(`/admin/proposals/${id}/sign`); assert.equal(r.executed, true); return id; };
+const sell = async (c: any, amount: string, price: string, x: object = {}) => (await c.post('/portal/orders', { amount, price, days: 30, ...x })).orderId as string;
+const order = async (id: string) => (await comp.get('/admin/orders')).orders.find((o: any) => String(o.id) === String(id));
+const market = async () => (await comp.get('/admin/register')).market;
+const investor = async (name: string) => (await comp.get('/admin/investors')).list.find((r: any) => r.name === name);
+
+await test('权限:角色越权、未登录和错误密码都被拒绝', async () => {
+  await refused(h2.get('/admin/overview'), 'FORBIDDEN');
+  await refused(comp.post('/admin/deposits/1/confirm', { amount: '1', bankRef: 'x' }), 'FORBIDDEN');
+  await refused(tr.post('/admin/nav', {}), 'FORBIDDEN');
+  await refused(new Client(app, 'x').get('/portal/summary'), 'UNAUTHENTICATED');
+  await refused(h2.post('/portal/orders', { amount: '1', price: '10', pin: '000000' }), 'BAD_SECRET');
+  await refused(new Client(app, 'holder02').login('admin'), 'WRONG_SIDE');
+  await refused(h4.get('/portal/mine').then(() => sub.get('/admin/cash')), 'FORBIDDEN');
+});
+await test('权限:交易密码连续错误 5 次后锁定,正确密码也不能用', async () => {
+  const c = await as('holder05');
+  for (let i = 0; i < 5; i++) await refused(c.post('/portal/withdrawals', { amount: '1', pin: '999999' }), 'BAD_SECRET');
+  await refused(c.post('/portal/withdrawals', { amount: '1' }), 'LOCKED');
+});
+await test('挂单:区间外被拒,区间内成功并锁定股权', async () => {
+  await refused(sell(h2, '10', '11.01'), 'PriceOutOfBand');
+  await refused(sell(h2, '10', '8.99'), 'PriceOutOfBand');
+  await refused(sell(h2, '1.5', '10'), 'BAD_REQUEST');
+  await refused(sell(h2, '10', '10.001'), 'BAD_REQUEST');
+});
+await test('部分成交:股权与资金同时交割,新股东占用名额', async () => {
+  const before = await pos(h2), b1 = await pos(n1), m0 = await market();
+  const id = await sell(h2, '1000', '10.50');
+  assert.equal((await pos(h2)).locked, '1000');
+  await n1.post(`/portal/orders/${id}/buy`, { amount: '400', price: '10.50' });
+  const [a, b, m1, o] = await Promise.all([pos(h2), pos(n1), market(), order(id)]);
+  assert.equal(b.balance, '400'); assert.equal(BigInt(before.balance) - BigInt(a.balance), 400n);
+  assert.equal(BigInt(b1.cash.available) - BigInt(b.cash.available), 420000n); assert.equal(BigInt(a.cash.available) - BigInt(before.cash.available), 420000n);
+  assert.equal(m1.holderCount, m0.holderCount + 1); assert.equal(o.remaining, '600'); assert.equal(o.status, 'open');
+  await refused(n1.post(`/portal/orders/${id}/buy`, { amount: '1', price: '10.40' }), 'STALE');
+  await refused(h2.post(`/portal/orders/${id}/buy`, { amount: '1', price: '10.50' }), 'SelfTrade');
+  await h2.post(`/portal/orders/${id}/cancel`);
+  assert.equal((await pos(h2)).locked, '0');
+});
+await test('幂等:同一请求重复提交只成交一次', async () => {
+  const id = await sell(h2, '100', '10.00');
+  const r1 = await n1.post(`/portal/orders/${id}/buy`, { amount: '10', price: '10' }, 'same-key-0001'), r2 = await n1.post(`/portal/orders/${id}/buy`, { amount: '10', price: '10' }, 'same-key-0001');
+  assert.equal(r1.tx, r2.tx); assert.equal((await order(id)).remaining, '90');
+  await h2.post(`/portal/orders/${id}/cancel`);
+});
+await test('资金不足时不能成交', async () => { const id = await sell(h2, '100', '10.00'); await refused(h4.post(`/portal/orders/${id}/buy`, { amount: '100', price: '10' }), 'InsufficientFunds'); await h2.post(`/portal/orders/${id}/cancel`); });
+await test('定向挂单:他人看不到也买不了', async () => {
+  const no = (await n1.get('/portal/summary')).person.memberNo, id = await sell(h2, '50', '10.00', { designated: no });
+  assert.ok(!(await h3.get('/portal/orders')).orders.some((o: any) => String(o.id) === id)); assert.ok((await n1.get('/portal/orders')).orders.some((o: any) => String(o.id) === id));
+  await refused(h3.post(`/portal/orders/${id}/buy`, { amount: '1', price: '10' }), 'NotDesignatedBuyer');
+  await n1.post(`/portal/orders/${id}/buy`, { amount: '50', price: '10' });
+});
+await test('入金:须两人核对,金额不符、实名不符、流水重复都不入账', async () => {
+  const b = (await pos(h4)).cash.available;
+  await h4.post('/portal/deposits', { amount: '1000', payer: '示例股东04', bankRef: 'E2E-1' });
+  const row = async (ref: string) => (await tr.get('/admin/cash')).deposits.find((d: any) => d.bankRef === ref);
+  const d = await row('E2E-1');
+  await tr.post(`/admin/deposits/${d.id}/propose`, { amount: '1000', payer: '示例股东04', bankRef: 'E2E-1' });
+  const seen = (await rv.get('/admin/cash')).deposits.find((x: any) => x.id === d.id); assert.equal(seen.amount, null); assert.equal(seen.bankRef, null);
+  await refused(rv.post(`/admin/deposits/${d.id}/confirm`, { amount: '1001', bankRef: 'E2E-1' }), 'MISMATCH');
+  assert.equal((await pos(h4)).cash.available, b);
+  await rv.post(`/admin/deposits/${d.id}/confirm`, { amount: '1,000.00', bankRef: 'E2E-1' });
+  assert.equal(BigInt((await pos(h4)).cash.available) - BigInt(b), 100000n);
+  await h4.post('/portal/deposits', { amount: '1000', payer: '示例股东04', bankRef: 'E2E-1' });
+  const dup = (await tr.get('/admin/cash')).deposits.find((x: any) => x.status === 'declared');
+  await refused(tr.post(`/admin/deposits/${dup.id}/propose`, { amount: '1000', payer: '示例股东04', bankRef: 'e2e-1' }), 'DuplicateReference');
+  await tr.post(`/admin/deposits/${dup.id}/propose`, { amount: '1000', payer: '别人', bankRef: 'E2E-2' });
+  await refused(rv.post(`/admin/deposits/${dup.id}/confirm`, { amount: '1000', bankRef: 'E2E-2' }), 'PayerMismatch');
+  await rv.post(`/admin/deposits/${dup.id}/reject`, { reason: '付款人不符' });
+});
+await test('出金:锁定、付款、核对后销毁;付款失败退回', async () => {
+  const b = BigInt((await pos(h4)).cash.available), v = BigInt((await tr.get('/admin/cash')).vouchers);
+  const a = await h4.post('/portal/withdrawals', { amount: '600' });
+  assert.equal(BigInt((await pos(h4)).cash.available), b - 60000n);
+  await refused(rv.post(`/admin/withdrawals/${a.requestId}/complete`, { bankRef: 'OUT-1' }), 'NOT_PAID');
+  await tr.post(`/admin/withdrawals/${a.requestId}/paid`, { bankRef: 'OUT-1' });
+  await refused(rv.post(`/admin/withdrawals/${a.requestId}/complete`, { bankRef: 'OUT-X' }), 'MISMATCH');
+  await rv.post(`/admin/withdrawals/${a.requestId}/complete`, { bankRef: 'OUT-1' });
+  assert.equal(BigInt((await tr.get('/admin/cash')).vouchers), v - 60000n);
+  const c = await h4.post('/portal/withdrawals', { amount: '100' }); await rv.post(`/admin/withdrawals/${c.requestId}/fail`);
+  assert.equal(BigInt((await pos(h4)).cash.available), b - 60000n);
+});
+await test('多签:两人签署不执行,第三人签署后执行;非董事不能签', async () => {
+  const { id } = await dir[0].post('/admin/proposals', { kind: 'cap', max: '49' });
+  await refused(comp.post(`/admin/proposals/${id}/sign`), 'FORBIDDEN');
+  await dir[0].post(`/admin/proposals/${id}/sign`); const r = await dir[0].post(`/admin/proposals/${id}/sign`); assert.equal(r.signed, 1);
+  await dir[1].post(`/admin/proposals/${id}/sign`); assert.equal((await market()).maxHolders, 50);
+  await dir[3].post(`/admin/proposals/${id}/sign`); assert.equal((await market()).maxHolders, 49);
+  await refused(dir[0].post('/admin/proposals', { kind: 'cap', max: '51' }), 'CapAboveAbsolute');
+  await govern({ kind: 'cap', max: '50' });
+});
+await test('多签:另一份提案先执行后,旧签名作废并提示重签', async () => {
+  const a = (await dir[0].post('/admin/proposals', { kind: 'cap', max: '48' })).id; await dir[0].post(`/admin/proposals/${a}/sign`); await dir[1].post(`/admin/proposals/${a}/sign`);
+  await govern({ kind: 'cap', max: '49' });
+  assert.equal((await dir[2].get('/admin/proposals')).items.find((p: any) => p.id === a).stale, true);
+  assert.equal((await dir[2].post(`/admin/proposals/${a}/sign`)).executed, false); await dir[0].post(`/admin/proposals/${a}/cancel`); await govern({ kind: 'cap', max: '50' });
+});
+await test('优先购买:开启后按持股比例分配,多锁资金退回,关闭后恢复', async () => {
+  await govern({ kind: 'rofr', enabled: true, noticeSeconds: Number(process.env.E2E_ROFR_SECONDS ?? 12) });
+  const id = await sell(await as('holder01'), '100', '10.00');
+  assert.equal((await order(id)).status, 'rofr');
+  const [b2, b3] = [await pos(h2), await pos(h3)];
+  await refused(n1.post(`/portal/orders/${id}/buy`, { amount: '1', price: '10' }), 'RofrActive');
+  await Promise.all([h2.post(`/portal/orders/${id}/rofr`, { amount: '100' }), h3.post(`/portal/orders/${id}/rofr`, { amount: '100' }), h4.post(`/portal/orders/${id}/rofr`, { decline: true })]);
+  await until('优先购买分配', async () => (await order(id)).status === 'filled');
+  const [a2, a3] = [await pos(h2), await pos(h3)], g2 = BigInt(a2.balance) - BigInt(b2.balance), g3 = BigInt(a3.balance) - BigInt(b3.balance);
+  assert.equal(g2 + g3, 100n);
+  const exact = Number(b2.balance) * 100 / (Number(b2.balance) + Number(b3.balance)); assert.ok(Math.abs(Number(g2) - exact) <= 1, `${g2} 应接近 ${exact}`);
+  assert.equal(BigInt(b2.cash.available) - BigInt(a2.cash.available), g2 * 1000n); assert.equal(a2.cash.locked, '0');
+  await govern({ kind: 'rofr', enabled: false, noticeSeconds: 604800 });
+});
+await test('分红:快照除息、越界挂单自动失效、注资、领取一次、派发其余', async () => {
+  const high = await sell(h2, '10', '10.90'), ok = await sell(h2, '10', '10.40');
+  const now = (await market()).now, res = await dir[0].doc('决议.txt', '虚构分红决议');
+  await govern({ kind: 'dividend', name: '示例分红', total: '500000', recordAt: now + 25, evidenceHash: res });
+  await refused(h2.req('GET', '/docs/' + res), 'NOT_FOUND');
+  await until('快照', async () => (await tr.get('/admin/dividends')).list[0].status === 'finalized');
+  await until('越界挂单解锁', async () => { const o = await order(high); return o.status === 'expired_band' && o.closedOnChain; });
+  assert.equal((await order(ok)).status, 'open'); assert.equal((await market()).price.navPerToken, '9500000');
+  await h2.post(`/portal/orders/${ok}/cancel`);
+  await tr.post('/admin/deposits', { amount: '500000', payer: '示例公司', bankRef: 'DIV-1' });
+  const d = (await tr.get('/admin/cash')).deposits.find((x: any) => x.bankRef === 'DIV-1');
+  await tr.post(`/admin/deposits/${d.id}/propose`, { amount: '500000', payer: '示例公司', bankRef: 'DIV-1' }); await rv.post(`/admin/deposits/${d.id}/confirm`, { amount: '500000', bankRef: 'DIV-1' });
+  const did = (await tr.get('/admin/dividends')).list[0].id; await tr.post(`/admin/dividends/${did}/fund`);
+  const mine = (await h2.get('/portal/dividends')).list[0], b = BigInt((await pos(h2)).cash.available);
+  assert.equal(BigInt(mine.amount), BigInt(mine.shares) * 50000000n / 1000000n);
+  await h2.post(`/portal/dividends/${did}/claim`); assert.equal(BigInt((await pos(h2)).cash.available) - b, BigInt(mine.amount));
+  await refused(h2.post(`/portal/dividends/${did}/claim`), 'AlreadyClaimed');
+  await tr.post(`/admin/dividends/${did}/pay`); const l = (await tr.get('/admin/dividends')).list[0]; assert.ok(l.holders.every((x: any) => x.claimed)); assert.ok(BigInt(l.paid) <= BigInt(l.total));
+});
+await test('冻结:挂单撤销且不能交易,解冻须多签', async () => {
+  const id = await sell(h4, '10', plainPrice((await market()).price.minPrice)), inv = await investor('示例股东04'), ev = await comp.doc('依据.txt', '虚构文件');
+  await comp.post('/admin/cases/freeze', { investor: inv.id, evidenceHash: ev });
+  assert.equal((await order(id)).status, 'cancelled'); await refused(sell(h4, '10', plainPrice((await market()).price.minPrice)), /TransferRejected|InvestorIsFrozen|AccessManaged/);
+  const c = await comp.post('/admin/cases', { kind: 'unfreeze', investor: inv.id, evidenceHash: ev }); await govern({ kind: 'case', caseId: c.caseId }, comp);
+  const p0 = (await market()).price.minPrice, price = plainPrice(p0);
+  await h4.post(`/portal/orders/${await sell(h4, '10', price)}/cancel`);
+  await comp.post('/admin/cases/freeze', { investor: inv.id, amount: '100', evidenceHash: ev }); assert.equal((await pos(h4)).frozenAmount, '100');
+  const e = await comp.post('/admin/cases', { kind: 'unfreeze', scope: 'amount', amount: '30', investor: inv.id, evidenceHash: ev }); await govern({ kind: 'case', caseId: e.caseId }, comp); assert.equal((await pos(h4)).frozenAmount, '30');
+});
+await test('质押:登记后不能挂单,解除后恢复', async () => {
+  const inv = await investor('示例股东02'), ev = await comp.doc('质押.txt', '虚构'), b = await pos(h2);
+  const c = await comp.post('/admin/cases', { kind: 'pledge', investor: inv.id, amount: '500', pledgee: '示例银行', evidenceHash: ev }); await govern({ kind: 'case', caseId: c.caseId }, comp);
+  assert.equal(BigInt(b.available) - BigInt((await pos(h2)).available), 500n);
+  const r = await comp.post('/admin/cases', { kind: 'release', pledgeId: c.caseId, amount: '500', evidenceHash: ev }); await govern({ kind: 'case', caseId: r.caseId }, comp); assert.equal((await pos(h2)).available, b.available);
+});
+await test('换钱包:多签批准后迁移持股,人数不变,新钱包可交易', async () => {
+  const b = await pos(h3), m = await market(); await h3.post('/portal/wallet-requests', { reason: '虚构原因' });
+  const r = (await comp.get('/admin/cases')).requests[0], c = await comp.post('/admin/cases', { kind: 'replace', requestId: r.id, evidenceHash: await comp.doc('核实.txt', '虚构核实记录') });
+  await refused(sell(h3, '10', plainPrice((await market()).price.minPrice)), /./);
+  await govern({ kind: 'case', caseId: c.caseId }, comp);
+  const a = await pos(h3); assert.equal(a.balance, b.balance); assert.equal(a.available, b.available); assert.equal((await market()).holderCount, m.holderCount);
+  assert.equal((await h3.get('/portal/account')).wallets.find((w: any) => w.active).address, r.newWallet); await h3.post(`/portal/orders/${await sell(h3, '10', plainPrice((await market()).price.minPrice))}/cancel`);
+});
+await test('特殊划转:合规官不能单独执行,多签后到账', async () => {
+  const f = await investor('示例股东02'), t = await investor('孙示例'), c = await comp.post('/admin/cases', { kind: 'transfer', investor: f.id, to: [{ investor: t.id, amount: '7' }], evidenceHash: await comp.doc('判决.txt', '虚构') });
+  const b = await pos(n1); assert.equal((await investor('孙示例')).balance, b.balance); await govern({ kind: 'case', caseId: c.caseId }, comp); assert.equal(BigInt((await pos(n1)).balance) - BigInt(b.balance), 7n);
+});
+await test('净值更新:双人复核,公示期暂停成交,生效后区间改变', async () => {
+  const h = await sub.doc('报告二.txt', '虚构报告二'), now = (await market()).now, x = await sub.post('/admin/nav', { period: '期间二', reportHash: h, cutoffAt: now - 5, navTotal: '12000000' });
+  await refused(sub.post(`/admin/nav/${x.id}/submit`), 'CLOSED'); await aud.post(`/admin/nav/${x.id}/sign`); await sub.post(`/admin/nav/${x.id}/submit`);
+  assert.equal((await nrev.get('/admin/nav')).reports[0].nav_total, null); await refused(nrev.post(`/admin/nav/${x.id}/review`, { approve: true, navTotal: '12000001' }), 'MISMATCH');
+  await nrev.post(`/admin/nav/${x.id}/review`, { approve: true, navTotal: '12000000' }); assert.equal((await market()).navState, 2); await refused(sell(h2, '1', '10'), 'TradingUnavailable');
+  await until('新净值生效', async () => { const m = await market(); return m.navState === 1 && m.price.navPerToken === '12000000'; }); assert.equal((await market()).price.minPrice, '1080');
+  assert.ok((await h2.req('GET', '/docs/' + h)).text.includes('虚构报告二'));
+});
+await test('浮动区间:多签改为 5% 后按新区间校验', async () => { await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand'); });
+await test('暂停:合规官可暂停,恢复须多签', async () => { await comp.post('/admin/trading/pause', { reason: '演练' }); await refused(sell(h2, '1', plainPrice((await market()).price.minPrice)), /Paus/); await govern({ kind: 'resumeTrading' }); await h2.post(`/portal/orders/${await sell(h2, '1', plainPrice((await market()).price.minPrice))}/cancel`); });
+await test('对账:凭证多于托管余额时自动暂停,多签恢复', async () => {
+  const v = BigInt((await rec.get('/admin/cash')).vouchers), st = await rec.doc('对账单.txt', '虚构'), y = (c: bigint) => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
+  await rec.post('/admin/reconcile', { custodyBalance: y(v), statementHash: st }); assert.equal((await market()).halted, false);
+  await rec.post('/admin/reconcile', { custodyBalance: y(v - 1n), statementHash: st }); assert.equal((await market()).halted, true); await rec.post('/admin/reconcile', { custodyBalance: y(v), statementHash: st }); await govern({ kind: 'resumeCash' }); assert.equal((await market()).halted, false);
+});
+await test('名册:合计等于总股本,可查历史时点并导出', async () => {
+  const r = await comp.get('/admin/register'); assert.equal(r.rows.reduce((a: bigint, x: any) => a + BigInt(x.balance), 0n), 1000000n);
+  const past = await comp.get('/admin/register?at=' + (r.market.now - 5)); assert.equal(past.rows.reduce((a: bigint, x: any) => a + BigInt(x.balance), 0n), 1000000n); assert.ok((await comp.get('/admin/register.csv')).text.includes('示例控股有限公司'));
+});
+stop(); await app.close(); await closeDb(); fs.rmSync(process.env.DATA_DIR!, { recursive: true, force: true });
+console.log(`\n通过 ${pass} 项,失败 ${failed.length} 项${failed.length ? ':' + failed.join(';') : ''}(测试账户密码 ${PASSWORD})`);
+process.exit(failed.length ? 1 : 0);

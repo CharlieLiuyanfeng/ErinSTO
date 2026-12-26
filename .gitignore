@@ -1,0 +1,22 @@
+# 依赖与构建产物
+node_modules/
+out/
+cache/
+artifacts/
+dist/
+deployments/
+contracts/*/lib/
+lcov.info
+
+# 压缩包与本机文件
+*.zip
+.DS_Store
+*.log
+
+# 密钥与环境变量。模板用 .env.example
+.env
+.env.*
+!.env.example
+*.pem
+*.sqlite
+*.db

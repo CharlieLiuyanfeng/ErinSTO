@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import './app.css';
+
+// ---------- 请求 ----------
+export class ApiError extends Error { code: string; constructor(m: string, c: string) { super(m); this.code = c; } }
+async function call(method: string, url: string, body?: unknown, key?: string): Promise<any> {
+  let r: Response;
+  try {
+    r = await fetch('/api' + url, { method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(key ? { 'idempotency-key': key } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  } catch { throw new ApiError('网络连接失败。如果刚才在提交，请先刷新查看结果', 'NETWORK'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { if (r.status === 401 && j.code === 'UNAUTHENTICATED') window.dispatchEvent(new Event('signed-out')); throw new ApiError(j.error ?? '请求失败', j.code ?? ''); }
+  return j;
+}
+export const getJson = (url: string) => call('GET', url);
+export const newKey = () => crypto.randomUUID?.() ?? String(Math.random()).slice(2) + Date.now();
+export const postJson = (url: string, body: unknown, key = newKey()) => call('POST', url, body, key);
+
+/** 定时刷新的数据。链上约 2 秒出块，每 5 秒取一次 */
+export function useData<T = any>(url: string, every = 5000): { data: T | null; error: string; reload: () => void } {
+  const [data, setData] = useState<T | null>(null), [error, setError] = useState('');
+  const seq = useRef(0);
+  const reload = useCallback(() => { const n = ++seq.current; getJson(url).then((d) => { if (n === seq.current) { setData(d); setError(''); } }, (e) => { if (n === seq.current) setError(e.message); }); }, [url]);
+  useEffect(() => {
+    setData(null); reload();
+    const h = setInterval(() => { if (!document.hidden) reload(); }, every);
+    window.addEventListener('changed', reload);
+    return () => { clearInterval(h); seq.current++; window.removeEventListener('changed', reload); };
+  }, [reload, every]);
+  return { data, error, reload };
+}
+
+// ---------- 格式 ----------
+const group = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+export const int = (v: any) => { const s = String(v ?? 0); return s.startsWith('-') ? '-' + group(s.slice(1)) : group(s); };
+/** 金额以“分”的整数字符串传输，全程不转成浮点数 */
+export const money = (v: any) => { const s = String(v ?? 0), neg = s.startsWith('-'), d = s.replace('-', '').padStart(3, '0'); return (neg ? '-' : '') + group(d.slice(0, -2)) + '.' + d.slice(-2); };
+export const plain = (v: any) => money(v).replaceAll(',', '');
+export const nav6 = (v: any) => { const d = String(v ?? 0).padStart(7, '0'); return group(d.slice(0, -6)) + '.' + d.slice(-6); };
+export const toCents = (s: string): bigint | null => { const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(s.trim().replaceAll(',', '')); return m ? BigInt(m[1]) * 100n + BigInt((m[2] ?? '').padEnd(2, '0')) : null; };
+export const pct = (part: any, whole: any) => { const w = BigInt(whole || 0); return w === 0n ? '0%' : (Number((BigInt(part || 0) * 1000000n) / w) / 10000).toFixed(2) + '%'; };
+export const time = (v: any) => { if (!v) return '无'; const d = typeof v === 'number' || /^\d+$/.test(v) ? new Date(Number(v) * 1000) : new Date(v); return d.toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }); };
+export const span = (s: number) => s >= 86400 ? `${+(s / 86400).toFixed(1)} 天` : s >= 3600 ? `${+(s / 3600).toFixed(1)} 小时` : s >= 60 ? `${+(s / 60).toFixed(1)} 分钟` : `${s} 秒`;
+export const short = (h?: string) => h ? h.slice(0, 8) + '…' + h.slice(-6) : '';
+/** 日期输入框（本地时间）→ 秒 */
+export const toTs = (v: string) => Math.floor(new Date(v).getTime() / 1000);
+export const toLocal = (ts: number) => { const d = new Date(ts * 1000); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+
+// ---------- 组件 ----------
+export const Tag = ({ c = '', children }: { c?: string; children: ReactNode }) => <span className={'tag ' + c}>{children}</span>;
+export const Figs = ({ items }: { items: [string, ReactNode, ReactNode?][] }) => <div className="figs">{items.map(([k, v, s]) => <div key={k}><span>{k}</span><b>{v}</b>{s && <small>{s}</small>}</div>)}</div>;
+export const Facts = ({ items }: { items: [string, ReactNode][] }) => <dl>{items.map(([k, v], i) => <div key={i}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+export function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
+  if (!rows.length) return <p className="empty">{empty}</p>;
+  const num = (h: string) => h.startsWith('#');
+  return <div className="scroll"><table><thead><tr>{head.map((h, i) => <th key={i} className={num(h) ? 'n' : ''}>{h.replace('#', '')}</th>)}</tr></thead>
+    <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className={num(head[j]) ? 'n' : ''}>{c}</td>)}</tr>)}</tbody></table></div>;
+}
+export const Loading = ({ d }: { d: { error: string } }) => d.error ? <p className="err" role="alert">{d.error}</p> : <p className="empty">正在读取</p>;
+
+let say: (m: string) => void = () => {};
+export function Toast() {
+  const [m, set] = useState('');
+  useEffect(() => { let h: any; say = (x) => { set(x); clearTimeout(h); h = setTimeout(() => set(''), 5000); }; }, []);
+  return <div aria-live="polite">{m && <div className="toast">{m}</div>}</div>;
+}
+export const toast = (m: string) => say(m);
+
+export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password'; value?: string | boolean; hint?: string; options?: [string, string][]; optional?: boolean }
+export function Field({ f, v, set }: { f: FieldDef; v: any; set: (v: any) => void }) {
+  if (f.type === 'check') return <label className="check"><input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} /><span>{f.label}{f.hint && <small className="mute"> {f.hint}</small>}</span></label>;
+  const p = { value: v ?? '', required: !f.optional, onChange: (e: any) => set(e.target.value) };
+  return <label className="field"><span>{f.label}{f.optional ? '（可不填）' : ''}</span>
+    {f.type === 'select' ? <select {...p}>{f.options!.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+      : f.type === 'textarea' ? <textarea rows={3} {...p} />
+      : f.type === 'file' ? <input type="file" required={!f.optional} onChange={(e) => set(e.target.files?.[0] ?? null)} />
+      : <input type={f.type === 'number' ? 'text' : f.type ?? 'text'} inputMode={f.type === 'number' ? 'decimal' : undefined} autoComplete="off" {...p} />}
+    {f.hint && <small>{f.hint}</small>}</label>;
+}
+const upload = async (f: File) => {
+  if (f.size > 10 * 1024 * 1024) throw new Error('文件不能超过 10 MB');
+  const b = new Uint8Array(await f.arrayBuffer()); let s = '';
+  for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
+  return (await postJson('/admin/documents', { name: f.name, mime: f.type || 'application/octet-stream', content: btoa(s) })).hash as string;
+};
+
+export interface ActProps {
+  label: string; title: string; url: string; fields?: FieldDef[]; facts?: [string, ReactNode][] | ((v: any) => [string, ReactNode][]); note?: ReactNode;
+  body?: (v: any) => any; pin?: boolean; done?: string | ((r: any) => string); kind?: '' | 'ghost' | 'danger'; small?: boolean; submit?: string; disabled?: boolean;
+}
+/** 按钮加确认对话框。签名类操作必须再输一次交易密码 */
+export function Act(p: ActProps) {
+  const [open, setOpen] = useState(false);
+  return <><button type="button" disabled={p.disabled} className={`b ${p.kind ?? ''} ${p.small === false ? '' : 'sm'}`} onClick={() => setOpen(true)}>{p.label}</button>{open && <ActDialog {...p} close={() => setOpen(false)} />}</>;
+}
+function ActDialog(p: ActProps & { close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null), key = useRef(newKey());
+  const [v, setV] = useState<any>(() => Object.fromEntries((p.fields ?? []).map((f) => [f.name, f.value ?? (f.type === 'check' ? false : f.type === 'select' ? f.options![0]?.[0] ?? '' : '')])));
+  const [pin, setPin] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  useEffect(() => { ref.current?.showModal(); }, []);
+  const go = async (e: FormEvent) => {
+    e.preventDefault(); if (busy) return;
+    setBusy(true); setErr('');
+    try {
+      const x: any = { ...v };
+      for (const f of p.fields ?? []) if (f.type === 'file') x[f.name] = v[f.name] ? await upload(v[f.name]) : undefined;
+      const r = await postJson(p.url, { ...(p.body ? p.body(x) : x), ...(p.pin === false ? {} : { pin }) }, key.current);
+      window.dispatchEvent(new Event('changed'));
+      toast(typeof p.done === 'function' ? p.done(r) : p.done ?? '已完成');
+      p.close();
+    } catch (e: any) { setErr(e.message); setPin(''); setBusy(false); }
+  };
+  const facts = typeof p.facts === 'function' ? p.facts(v) : p.facts;
+  return <dialog ref={ref} onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={p.close}><form onSubmit={go}>
+    <h2>{p.title}</h2>{p.note && <p className="mute">{p.note}</p>}
+    {(p.fields ?? []).map((f) => <Field key={f.name} f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />)}
+    {facts && facts.length > 0 && <Facts items={facts} />}
+    {p.pin !== false && <Field f={{ name: 'pin', label: '交易密码', type: 'password', hint: '6 位数字，用于确认本次签名' }} v={pin} set={setPin} />}
+    {err && <p className="err" role="alert">{err}</p>}
+    <div className="acts"><button type="button" className="b ghost" disabled={busy} onClick={p.close}>取消</button><button className={'b ' + (p.kind === 'danger' ? 'danger' : '')} disabled={busy}>{busy ? '处理中' : p.submit ?? p.label}</button></div>
+  </form></dialog>;
+}
+
+export const NAV_STATE = ['尚无净值', '可以交易', '新净值公示期', '等待除息', '净值已过期', '净值不可用'];
+/** 不能交易的原因；可交易时返回空 */
+export const blocked = (m: any): string => m.paused || m.tokenPaused ? '交易已暂停，等待治理多签恢复' : m.halted ? '资金结算已暂停，等待对账恢复' : m.navState !== 1 ? `${NAV_STATE[m.navState]}，暂停成交和新挂单，可以撤单` : '';
+
+export function PriceScale({ m, ticks = [] }: { m: any; ticks?: { price: string; tip: string }[] }) {
+  if (!m.price || m.price.navPerToken === '0') return <p className="empty">首个净值生效后显示价格区间</p>;
+  const nav = Number(m.price.navPerToken) / 10000, wide = Math.max(0.25, (m.price.bandBps / 10000) * 1.6);
+  const pos = (c: any) => Math.max(0, Math.min(100, 50 + ((Number(c) / nav - 1) / wide) * 50));
+  const lo = pos(m.price.minPrice), hi = pos(m.price.maxPrice);
+  return <div className="scale"><div className="track" role="img" aria-label={`允许价格 ${money(m.price.minPrice)} 至 ${money(m.price.maxPrice)}`}>
+    <div className="band" style={{ left: lo + '%', width: hi - lo + '%' }} /><div className="mid" />{ticks.map((t, i) => <span key={i} className="tick" title={t.tip} style={{ left: pos(t.price) + '%' }} />)}</div>
+    <div className="labs"><span className="lab" style={{ left: lo + '%' }}><b>{money(m.price.minPrice)}</b>最低价</span><span className="lab" style={{ left: '50%' }}><b>{nav6(m.price.navPerToken)}</b>参考净值</span><span className="lab" style={{ left: hi + '%' }}><b>{money(m.price.maxPrice)}</b>最高价</span></div></div>;
+}
+
+// ---------- 登录与外框 ----------
+export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; title: string; tabs: (me: any) => [string, string][]; pages: (page: string, me: any, go: (p: string) => void) => ReactNode }) {
+  const [me, setMe] = useState<any>(undefined);
+  const [page, setPage] = useState(() => location.hash.slice(1));
+  useEffect(() => {
+    const load = () => getJson('/me').then((u) => setMe((u.role === 'shareholder') === (side === 'portal') ? u : null), () => setMe(null));
+    void load();
+    const h = () => setPage(location.hash.slice(1)), out = () => setMe(null);
+    window.addEventListener('hashchange', h); window.addEventListener('signed-out', out);
+    return () => { window.removeEventListener('hashchange', h); window.removeEventListener('signed-out', out); };
+  }, [side]);
+  const go = (p: string) => { location.hash = p; window.scrollTo(0, 0); };
+  if (me === undefined) return <main className="pad"><p className="empty">正在读取</p></main>;
+  if (!me) return <><Login side={side} title={title} done={setMe} /><Toast /></>;
+  const ts = tabs(me), cur = ts.some(([k]) => k === page) ? page : ts[0][0];
+  return <><header className={'head ' + (side === 'admin' ? 'dark' : '')}><div className="pad"><div className="hrow"><div className="brand"><b>{title}</b><span>本地测试环境，数据均为虚构</span></div>
+    <div className="who">{me.displayName}<button className="link" onClick={() => postJson('/logout', {}).finally(() => setMe(null))}>退出</button></div></div>
+    <nav className="tabs" aria-label="页面">{ts.map(([k, t]) => <button key={k} className="tab" aria-current={k === cur ? 'page' : undefined} onClick={() => go(k)}>{t}</button>)}</nav></div></header>
+    <main className="pad">{pages(cur, me, go)}</main><Toast /></>;
+}
+function Login({ side, title, done }: { side: string; title: string; done: (u: any) => void }) {
+  const [reg, setReg] = useState(false), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const go = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr('');
+    try { if (reg) await postJson('/register', v); await postJson('/login', { username: v.username, password: v.password, side }); done(await getJson('/me')); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const F = (f: FieldDef) => <Field f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />;
+  return <form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{reg ? '注册后填写准入申请，由合规官审核。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p>
+    {F({ name: 'username', label: '用户名' })}{F({ name: 'password', label: '登录密码', type: 'password', hint: reg ? '至少 8 位' : undefined })}
+    {reg && F({ name: 'pin', label: '交易密码', type: 'password', hint: '6 位数字，每次签名时使用' })}
+    {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy}>{reg ? '注册并登录' : '登录'}</button>
+    {side === 'portal' && <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={() => { setReg(!reg); setErr(''); }}>{reg ? '已有账户，去登录' : '新投资人注册'}</button></p>}</form>;
+}
+export function Secrets() {
+  return <Act kind="ghost" label="修改密码" title="修改密码" url="/me/secrets" pin={false} fields={[{ name: 'current', label: '当前登录密码', type: 'password' }, { name: 'password', label: '新登录密码', type: 'password', optional: true }, { name: 'pin', label: '新交易密码', type: 'password', optional: true }]} done="密码已修改" />;
+}
+export const mount = (n: ReactNode) => createRoot(document.getElementById('root')!).render(n);

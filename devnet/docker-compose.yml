@@ -1,0 +1,99 @@
+# 仅供本地开发。节点密钥与账户密钥都是公开的,端口只绑定本机。
+name: sto-devnet
+
+x-besu: &besu
+  image: hyperledger/besu:26.12.1
+  restart: unless-stopped
+  stop_grace_period: 20s
+  environment:
+    JAVA_OPTS: "-Xmx512m"
+  command:
+    - --data-path=/data
+    - --genesis-file=/config/genesis.json
+    - --node-private-key-file=/node/key
+    - --static-nodes-file=/config/static-nodes.json
+    - --discovery-enabled=false
+    - --p2p-host=0.0.0.0
+    - --p2p-port=30303
+    - --sync-mode=FULL
+    - --sync-min-peers=1
+    - --data-storage-format=FOREST
+    - --min-gas-price=0
+    - --tx-pool-enable-balance-check=false
+    - --engine-rpc-enabled=false
+    - --rpc-http-enabled
+    - --rpc-http-host=0.0.0.0
+    - --rpc-http-port=8545
+    - --rpc-http-api=ETH,NET,WEB3,QBFT,TXPOOL,DEBUG
+    - --rpc-http-cors-origins=*
+    - --host-allowlist=*
+    - --rpc-ws-enabled
+    - --rpc-ws-host=0.0.0.0
+    - --rpc-ws-port=8546
+    - --rpc-ws-api=ETH,NET,WEB3
+
+services:
+  node1:
+    <<: *besu
+    container_name: sto-devnet-node1
+    volumes:
+      - ./config:/config:ro
+      - ./config/nodes/node1:/node:ro
+      - node1-data:/data
+    ports:
+      - "127.0.0.1:8545:8545"
+      - "127.0.0.1:9545:8546"
+    networks:
+      sto:
+        ipv4_address: 172.30.57.11
+
+  node2:
+    <<: *besu
+    container_name: sto-devnet-node2
+    volumes:
+      - ./config:/config:ro
+      - ./config/nodes/node2:/node:ro
+      - node2-data:/data
+    ports:
+      - "127.0.0.1:8546:8545"
+    networks:
+      sto:
+        ipv4_address: 172.30.57.12
+
+  node3:
+    <<: *besu
+    container_name: sto-devnet-node3
+    volumes:
+      - ./config:/config:ro
+      - ./config/nodes/node3:/node:ro
+      - node3-data:/data
+    ports:
+      - "127.0.0.1:8547:8545"
+    networks:
+      sto:
+        ipv4_address: 172.30.57.13
+
+  node4:
+    <<: *besu
+    container_name: sto-devnet-node4
+    volumes:
+      - ./config:/config:ro
+      - ./config/nodes/node4:/node:ro
+      - node4-data:/data
+    ports:
+      - "127.0.0.1:8548:8545"
+    networks:
+      sto:
+        ipv4_address: 172.30.57.14
+
+networks:
+  sto:
+    ipam:
+      config:
+        - subnet: 172.30.57.0/24
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:
+  node4-data:
