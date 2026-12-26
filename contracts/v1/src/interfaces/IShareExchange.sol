@@ -4,32 +4,56 @@ pragma solidity 0.8.24;
 /// @title 内部挂单、优先认购与 DvP 结算
 interface IShareExchange {
     /// @dev Rofr、Open 为有效状态,其余为终态
-    enum OrderStatus { None, Rofr, Open, Filled, Cancelled, Expired, ExpiredOutOfBand }
+    enum OrderStatus {
+        None,
+        Rofr,
+        Open,
+        Filled,
+        Cancelled,
+        Expired,
+        ExpiredOutOfBand
+    }
 
     struct Order {
         address seller;
-        bytes32 designatedBuyer;     // investorId;0 表示公开
+        bytes32 designatedBuyer; // investorId;0 表示公开
         uint256 amount;
         uint256 remaining;
-        uint256 price;               // 分/枚
-        uint256 priceVersion;        // 创建时的 INavOracle 版本
-        uint64 rofrEndsAt;           // 未启用时为 0
+        uint256 price; // 分/枚
+        uint256 priceVersion; // 创建时的 INavOracle 版本
+        uint64 rofrEndsAt; // 未启用时为 0
         uint64 expiresAt;
         bool allOrNone;
-        address settlement;          // 创建时固定,之后换结算层不影响旧单
+        address settlement; // 创建时固定,之后换结算层不影响旧单
     }
 
     /// @dev 通知期开始时除卖方外的在册股东
     struct RofrParty {
         bytes32 investorId;
-        uint256 holding;     // 通知期开始时的持仓
-        address wallet;      // 认购时使用的钱包
+        uint256 holding; // 通知期开始时的持仓
+        address wallet; // 认购时使用的钱包
         uint256 subscribed;
         bool responded;
     }
 
-    event OrderCreated(uint256 indexed orderId, address indexed seller, bytes32 indexed designatedBuyer, uint256 amount, uint256 price, uint64 rofrEndsAt, uint64 expiresAt, bool allOrNone);
-    event OrderFilled(uint256 indexed orderId, address indexed buyer, uint256 indexed priceVersion, uint256 amount, uint256 price, uint256 payment);
+    event OrderCreated(
+        uint256 indexed orderId,
+        address indexed seller,
+        bytes32 indexed designatedBuyer,
+        uint256 amount,
+        uint256 price,
+        uint64 rofrEndsAt,
+        uint64 expiresAt,
+        bool allOrNone
+    );
+    event OrderFilled(
+        uint256 indexed orderId,
+        address indexed buyer,
+        uint256 indexed priceVersion,
+        uint256 amount,
+        uint256 price,
+        uint256 payment
+    );
     event OrderClosed(uint256 indexed orderId, OrderStatus status, uint256 unlockedAmount);
     event RofrSubscribed(uint256 indexed orderId, bytes32 indexed investorId, address indexed wallet, uint256 amount);
     event RofrDeclined(uint256 indexed orderId, bytes32 indexed investorId);
@@ -55,7 +79,9 @@ interface IShareExchange {
     error ZeroValue();
 
     /// @param openDuration 公开成交时长(秒),最长 30 天;启用优先购买时从通知期结束起算
-    function createOrder(uint256 amount, uint256 price, bytes32 designatedBuyer, uint64 openDuration, bool allOrNone) external returns (uint256 orderId);
+    function createOrder(uint256 amount, uint256 price, bytes32 designatedBuyer, uint64 openDuration, bool allOrNone)
+        external
+        returns (uint256 orderId);
     /// @notice 卖方撤单;通知期内已有人认购时不可撤
     function cancelOrder(uint256 orderId) external;
     /// @dev CASE_EXECUTOR 或 CORPORATE_ACTIONS。冻结或换钱包前撤销某人的全部挂单和认购,退回锁定
@@ -89,7 +115,10 @@ interface IShareExchange {
     /// @notice 首版部署值:enabled = false,noticePeriod = 7 天
     function rofrConfig() external view returns (bool enabled, uint64 noticePeriod);
     /// @notice 某股东对某挂单的表态;responded 为 true 且 amount 为 0 表示已放弃
-    function rofrResponseOf(uint256 orderId, bytes32 investorId) external view returns (bool responded, uint256 amount, address wallet);
+    function rofrResponseOf(uint256 orderId, bytes32 investorId)
+        external
+        view
+        returns (bool responded, uint256 amount, address wallet);
     function settlement() external view returns (address);
     function tradingPaused() external view returns (bool);
     /// @notice amount * price,没有舍入

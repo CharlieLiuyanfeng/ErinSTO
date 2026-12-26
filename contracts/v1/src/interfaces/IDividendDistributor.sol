@@ -4,20 +4,28 @@ pragma solidity 0.8.24;
 /// @title 快照分红
 /// @notice 权益按 investorId 计算,换钱包不影响领取。
 interface IDividendDistributor {
-    enum DistributionStatus { None, Approved, SnapshotFinalized, Open, Cancelled }
+    enum DistributionStatus {
+        None,
+        Approved,
+        SnapshotFinalized,
+        Open,
+        Cancelled
+    }
 
     struct Distribution {
         bytes32 resolutionHash;
-        uint64 recordAt;          // 基准时点;权益取 recordAt - 1 的检查点
-        uint256 total;            // 批准总额,分
-        uint256 totalShares;      // recordAt - 1 的总股本
+        uint64 recordAt; // 基准时点;权益取 recordAt - 1 的检查点
+        uint256 total; // 批准总额,分
+        uint256 totalShares; // recordAt - 1 的总股本
         uint256 paid;
-        uint256 carryIn;          // 抵减注资的上次余数
+        uint256 carryIn; // 抵减注资的上次余数
         address settlement;
         DistributionStatus status;
     }
 
-    event DistributionApproved(uint256 indexed distributionId, bytes32 indexed resolutionHash, uint256 total, uint64 recordAt);
+    event DistributionApproved(
+        uint256 indexed distributionId, bytes32 indexed resolutionHash, uint256 total, uint64 recordAt
+    );
     event SnapshotFinalized(uint256 indexed distributionId, uint256 totalShares, uint256 remainder);
     event DistributionFunded(uint256 indexed distributionId, uint256 amount, uint256 carryIn);
     event DividendPaid(uint256 indexed distributionId, bytes32 indexed investorId, uint256 amount);
@@ -36,7 +44,9 @@ interface IDividendDistributor {
     error ZeroValue();
 
     /// @dev GOVERNANCE。同时在 INavOracle 登记除息时点
-    function approveDistribution(uint256 total, uint64 recordAt, bytes32 resolutionHash) external returns (uint256 distributionId);
+    function approveDistribution(uint256 total, uint64 recordAt, bytes32 resolutionHash)
+        external
+        returns (uint256 distributionId);
     /// @notice recordAt 之后任何人可调用。锁定总股本并立即除息;调用前成交处于暂停状态
     function finalizeSnapshot(uint256 distributionId) external;
     /// @dev TREASURER。amount + 上次余数须等于批准总额,从公司结算账户划入分红池

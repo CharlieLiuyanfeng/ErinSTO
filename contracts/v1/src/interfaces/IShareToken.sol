@@ -8,8 +8,15 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 /// @dev 人数按 investorId 计;检查放在余额更新之后,按整笔操作的净结果判断(H-05)。
 interface IShareToken is IERC20Metadata {
     enum TransferCode {
-        Ok, Paused, DirectTransferDisabled, SenderNotEligible, ReceiverNotEligible,
-        SenderFrozen, ReceiverFrozen, InsufficientAvailable, HolderCapExceeded
+        Ok,
+        Paused,
+        DirectTransferDisabled,
+        SenderNotEligible,
+        ReceiverNotEligible,
+        SenderFrozen,
+        ReceiverFrozen,
+        InsufficientAvailable,
+        HolderCapExceeded
     }
 
     event HolderAdded(bytes32 indexed investorId, uint256 holderCount);

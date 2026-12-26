@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity 0.8.24;
+
+import {Market} from "./Base.t.sol";
+import {ICaseController} from "../src/interfaces/ICaseController.sol";
+import {ICorporateActions} from "../src/interfaces/ICorporateActions.sol";
+import {IIdentityRegistry} from "../src/interfaces/IIdentityRegistry.sol";
+import {INavOracle} from "../src/interfaces/INavOracle.sol";
+import {IShareExchange} from "../src/interfaces/IShareExchange.sol";
+import {IShareToken} from "../src/interfaces/IShareToken.sol";
+
+contract CaseControllerTest is Market {
+    address internal fresh = vm.addr(400_001);
+
+    function setUp() public {
+        _open(50);
+        _newcomer(60);
+        _newcomer(61);
+    }
+
+    function _execute(bytes32 caseId) internal {
+        vm.prank(p.governance);
+        cases.executeCase(caseId);
+    }
+
+    function _proposeForced(uint256 from, address[] memory to, uint256[] memory amounts) internal returns (bytes32) {
+        vm.prank(p.compliance);
+        return cases.proposeForcedTransfer(w(from), to, amounts, WHY);
+    }
+
+    function _pair(address a, address b) internal pure returns (address[] memory v) {
+        v = new address[](2);
+        (v[0], v[1]) = (a, b);
+    }
+
+    function _amounts(uint256 a, uint256 b) internal pure returns (uint256[] memory v) {
+        v = new uint256[](2);
+        (v[0], v[1]) = (a, b);
+    }
+
+    function test_TC_H15_replaceWallet_movesEverything() public {
+        vm.prank(p.compliance);
+        bytes32 pledgeCase = cases.proposePledge(w(1), 300, keccak256("bank"), WHY);
+        _execute(pledgeCase);
+        vm.prank(p.compliance);
+        cases.freezeAmount(w(1), 200, WHY);
+        uint256 o = _order(1, 100, PAR);
+
+        vm.prank(p.compliance);
+        bytes32 caseId = cases.proposeReplaceWallet(w(1), fresh, WHY);
+        // 提议后旧钱包立即停用,原挂单也不能成交
+        _expectReject(IShareToken.TransferCode.SenderNotEligible, w(1), w(2), 1);
+        _fill(2, o, 1);
+        _execute(caseId);
+
+        assertEq(token.balanceOf(w(1)), 0);
+        assertEq(token.balanceOf(fresh), 1000);
+        assertEq(token.holderCount(), 50);
+        assertEq(token.totalSupply(), SUPPLY);
+        (uint256 locked, uint256 pledged, uint256 frozen) = token.encumbrancesOf(fresh);
+        assertEq(locked, 0);
+        assertEq(pledged, 300);
+        assertEq(frozen, 200);
+        assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Cancelled));
+        assertFalse(registry.canReceive(w(1)));
+        vm.prank(p.compliance);
+        bytes32 release = cases.proposeReleasePledge(pledgeCase, 300, WHY);
+        _execute(release);
+        assertEq(token.availableOf(fresh), 800);
+    }
+
+    function test_replaceWallet_worksWithFiveWallets_andReject() public {
+        for (uint256 i; i < 4; ++i) {
+            vm.prank(p.compliance);
+            bytes32 b = cases.proposeBindWallet(id(1), vm.addr(300_000 + i), WHY);
+            _execute(b);
+        }
+        vm.prank(p.compliance);
+        bytes32 caseId = cases.proposeReplaceWallet(w(1), fresh, WHY);
+        vm.prank(p.compliance);
+        vm.expectRevert(abi.encodeWithSelector(ICaseController.WalletUnderReplacement.selector, w(1)));
+        cases.proposeReplaceWallet(w(1), fresh, WHY);
+        vm.prank(p.compliance);
+        cases.rejectCase(caseId);
+        assertTrue(registry.canSend(w(1))); // 驳回后恢复
+        vm.prank(p.compliance);
+        caseId = cases.proposeReplaceWallet(w(1), fresh, WHY);
+        _execute(caseId);
+        assertEq(registry.walletsOf(id(1)).length, 5);
+    }
+
+    function test_TC_H16_newWalletOfAnotherHolder() public {
+        vm.prank(p.compliance);
+        bytes32 caseId = cases.proposeReplaceWallet(w(1), w(2), WHY);
+        vm.expectRevert(abi.encodeWithSelector(IIdentityRegistry.WalletAlreadyBound.selector, w(2)));
+        _execute(caseId);
+    }
+
+    function test_TC_H19_forcedPartialToNewcomerAtCap() public {
+        address[] memory to = new address[](1);
+        uint256[] memory v = new uint256[](1);
+        (to[0], v[0]) = (w(60), 1);
+        bytes32 caseId = _proposeForced(1, to, v);
+        _expectReject(IShareToken.TransferCode.HolderCapExceeded, address(0), address(0), 0);
+        _execute(caseId);
+    }
+
+    function test_TC_G09_G10_G11_estate() public {
+        vm.startPrank(p.compliance);
+        cases.freezeInvestor(id(1), WHY);
+        registry.setInvestorStatus(id(1), IIdentityRegistry.InvestorStatus.Estate);
+        vm.stopPrank();
+        bytes32 two = _proposeForced(1, _pair(w(60), w(61)), _amounts(500, 500));
+        _expectReject(IShareToken.TransferCode.HolderCapExceeded, address(0), address(0), 0);
+        _execute(two);
+        assertEq(token.balanceOf(w(1)), 1000);
+        // 新人在前、现有股东在后:中途会短暂多一人,按净结果应当成功
+        _execute(_proposeForced(1, _pair(w(60), w(2)), _amounts(500, 500)));
+        assertEq(token.holderCount(), 50);
+        assertEq(token.balanceOf(w(60)), 500);
+    }
+
+    function test_TC_G12_pledge() public {
+        vm.prank(p.compliance);
+        bytes32 caseId = cases.proposePledge(w(1), 600, keccak256("bank"), WHY);
+        _execute(caseId);
+        _expectReject(IShareToken.TransferCode.InsufficientAvailable, w(1), address(0), 401);
+        _order(1, 401, PAR);
+        _order(1, 400, PAR);
+        // 质押部分不能被强制划转
+        address[] memory to = new address[](1);
+        uint256[] memory v = new uint256[](1);
+        (to[0], v[0]) = (w(2), 401);
+        bytes32 forced = _proposeForced(1, to, v);
+        _expectReject(IShareToken.TransferCode.InsufficientAvailable, w(1), w(2), 401);
+        _execute(forced);
+    }
+
+    function test_TC_G13_freezeCancelsOrdersForGood() public {
+        uint256 o = _order(1, 500, PAR);
+        vm.prank(p.compliance);
+        cases.freezeInvestor(id(1), WHY);
+        assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Cancelled));
+        _expectReject(IShareToken.TransferCode.SenderFrozen, w(1), address(0), 1);
+        _order(1, 1, PAR);
+        uint256 o2 = _order(2, 1, PAR);
+        _expectReject(IShareToken.TransferCode.ReceiverFrozen, w(2), w(1), 1);
+        _fill(1, o2, 1);
+        vm.prank(p.compliance);
+        bytes32 caseId = cases.proposeUnfreeze(id(1), address(0), 0, WHY);
+        _execute(caseId);
+        assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Cancelled));
+        _order(1, 1, PAR);
+    }
+
+    function test_TC_G14_partialFreeze() public {
+        _order(1, 900, PAR);
+        vm.startPrank(p.compliance);
+        cases.freezeAmount(w(1), 300, WHY);
+        assertEq(token.availableOf(w(1)), 700);
+        vm.expectRevert(ICaseController.InvalidCase.selector); // 不能单方面调低
+        cases.freezeAmount(w(1), 100, WHY);
+        bytes32 caseId = cases.proposeUnfreeze(id(1), w(1), 100, WHY);
+        vm.stopPrank();
+        _execute(caseId);
+        assertEq(token.availableOf(w(1)), 900);
+    }
+
+    function test_forcedTransferConsumesFrozen() public {
+        vm.prank(p.compliance);
+        cases.freezeAmount(w(1), 1000, WHY);
+        address[] memory to = new address[](1);
+        uint256[] memory v = new uint256[](1);
+        (to[0], v[0]) = (w(2), 400);
+        _execute(_proposeForced(1, to, v));
+        (,, uint256 frozen) = token.encumbrancesOf(w(1));
+        assertEq(frozen, 600);
+    }
+
+    function test_TC_G16_complianceCannotExecute_orSelfApprove() public {
+        address[] memory to = new address[](1);
+        uint256[] memory v = new uint256[](1);
+        (to[0], v[0]) = (w(2), 1);
+        bytes32 caseId = _proposeForced(1, to, v);
+        _expectUnauthorized(p.compliance);
+        vm.prank(p.compliance);
+        cases.executeCase(caseId);
+        _expectUnauthorized(p.compliance);
+        vm.prank(p.compliance);
+        token.forcedTransfer(w(1), to, v, caseId);
+        _expectUnauthorized(p.governance); // 治理也不能绕过案件流程
+        vm.prank(p.governance);
+        token.forcedTransfer(w(1), to, v, caseId);
+    }
+
+    function test_caseTiming() public {
+        vm.prank(p.governance);
+        cases.setCaseTiming(1 days, 2 days);
+        vm.prank(p.compliance);
+        bytes32 caseId = cases.proposeBindWallet(id(1), fresh, WHY);
+        vm.expectRevert(abi.encodeWithSelector(ICaseController.TooEarly.selector, uint64(block.timestamp + 1 days)));
+        _execute(caseId);
+        skip(3 days);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ICaseController.CaseNotExecutable.selector, caseId, ICaseController.CaseStatus.Expired
+            )
+        );
+        _execute(caseId);
+    }
+
+    /// 冻结要在一个区块内完成:最坏情况是卖方挂满 20 张单、每张都有 49 人认购
+    function test_gas_freezeWorstCase() public {
+        _enableRofr();
+        for (uint256 k; k < 20; ++k) {
+            uint256 o = _order(1, 1, PAR);
+            for (uint256 i = 2; i <= 50; ++i) {
+                vm.prank(w(i));
+                exchange.subscribeRofr(o, 1);
+            }
+        }
+        vm.prank(p.compliance);
+        uint256 g = gasleft();
+        cases.freezeInvestor(id(1), WHY);
+        g -= gasleft();
+        emit log_named_uint("freeze worst-case gas", g);
+        assertEq(token.totalLocked(), 0);
+        assertLt(g, 60_000_000);
+    }
+}
+
+contract CorporateActionsTest is Market {
+    function setUp() public {
+        _open(3);
+        _deposit(COMPANY, 1_000_000_000);
+    }
+
+    function _nav() internal view returns (INavOracle.PriceVersion memory) {
+        return oracle.getVersion(oracle.currentVersion());
+    }
+
+    function _issue(uint256 firstId, uint256 n, uint256 each, uint256 price) internal {
+        address[] memory wallets = new address[](n);
+        uint256[] memory amounts = new uint256[](n);
+        for (uint256 i; i < n; ++i) {
+            (wallets[i], amounts[i]) = (w(firstId + i), each);
+        }
+        vm.prank(p.governance);
+        corporate.issueForCash(wallets, amounts, price, WHY);
+    }
+
+    function _consent(uint256 i, uint256 amount, uint256 price) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(100_000 + i, corporate.buybackDigest(w(i), amount, price, WHY));
+        return abi.encodePacked(r, s, v);
+    }
+
+    function _buyback(uint256 i, uint256 amount, uint256 price) internal {
+        bytes memory sig = _consent(i, amount, price);
+        vm.prank(p.governance);
+        corporate.buyback(w(i), amount, price, WHY, sig);
+    }
+
+    function test_TC_G01_G02_issue() public {
+        _deposit(id(1), 1_000_000_000);
+        uint256 snap = vm.snapshotState();
+        _issue(1, 1, 100_000, 1000);
+        assertEq(token.totalSupply(), 1_100_000);
+        assertEq(_nav().navPerToken, 10_000_000);
+        vm.revertToState(snap);
+        _issue(1, 1, 100_000, 800);
+        assertEq(_nav().navPerToken, 9_818_181);
+        assertEq(_nav().minPrice, 884);
+        assertEq(_nav().maxPrice, 1079);
+    }
+
+    function test_TC_G03_batchCap() public {
+        _open(48);
+        for (uint256 i = 60; i < 63; ++i) {
+            _newcomer(i);
+        }
+        address[] memory wallets = new address[](3);
+        uint256[] memory amounts = new uint256[](3);
+        for (uint256 i; i < 3; ++i) {
+            (wallets[i], amounts[i]) = (w(60 + i), 1);
+        }
+        _expectReject(IShareToken.TransferCode.HolderCapExceeded, address(0), address(0), 0);
+        vm.prank(p.governance);
+        corporate.issueForCash(wallets, amounts, PAR, WHY);
+        _issue(60, 2, 1, PAR);
+        assertEq(token.holderCount(), 50);
+    }
+
+    function _reduce(uint256[] memory amounts) internal {
+        address[] memory wallets = new address[](amounts.length);
+        for (uint256 i; i < amounts.length; ++i) {
+            wallets[i] = w(i + 1);
+        }
+        vm.prank(p.governance);
+        corporate.reduceCapital(wallets, amounts, 100, WHY);
+    }
+
+    function test_TC_G04_proportionalReduction() public {
+        _deploy();
+        _genesis(_three(333_333, 333_333, 333_334));
+        _publishNav(NAV_TOTAL);
+        _deposit(COMPANY, 100_000_000);
+        _order(1, 333_333, PAR); // 自动撤销
+        uint256 snap = vm.snapshotState();
+        _reduce(_three(33_333, 33_333, 33_334));
+        assertEq(token.balanceOf(w(1)), 300_000);
+        assertEq(token.balanceOf(w(3)), 300_000);
+        assertEq(_balance(id(1)), 3_333_300);
+        vm.revertToState(snap);
+        vm.expectRevert(abi.encodeWithSelector(ICorporateActions.NotProportional.selector, id(1), 1));
+        _reduce(_three(1, 66_665, 33_334));
+    }
+
+    function test_TC_G05_wouldZeroHolder() public {
+        _deploy();
+        uint256[] memory amounts = new uint256[](2);
+        (amounts[0], amounts[1]) = (999_999, 1);
+        _genesis(amounts);
+        _publishNav(NAV_TOTAL);
+        _deposit(COMPANY, 1_000_000_000);
+        (amounts[0], amounts[1]) = (899_999, 1);
+        vm.expectRevert(abi.encodeWithSelector(ICorporateActions.WouldZeroHolder.selector, w(2)));
+        _reduce(amounts);
+    }
+
+    function test_TC_G06_G07_buyback() public {
+        _deploy();
+        _genesis(_three(50_000, 450_000, 500_000));
+        _publishNav(NAV_TOTAL);
+        _deposit(COMPANY, 1_000_000_000);
+        _buyback(1, 50_000, 900);
+        assertEq(token.holderCount(), 2);
+        assertEq(token.totalSupply(), 950_000);
+        assertEq(_nav().navPerToken, 10_052_631);
+        assertEq(_nav().minPrice, 905);
+        assertEq(_nav().maxPrice, 1105);
+        assertEq(_balance(id(1)), 45_000_000);
+        bytes memory sig = _consent(2, 950_000, 1000);
+        vm.prank(p.governance);
+        vm.expectRevert(ICorporateActions.InvalidSupply.selector);
+        corporate.buyback(w(2), 950_000, 1000, WHY, sig);
+    }
+
+    function test_TC_G08_buybackWhenExpired_andConsent() public {
+        bytes memory sig = _consent(1, 10, 500);
+        vm.startPrank(p.governance);
+        vm.expectRevert(abi.encodeWithSelector(INavOracle.PriceOutOfBand.selector, 500, 900, 1100));
+        corporate.buyback(w(1), 10, 500, WHY, sig);
+        skip(180 days);
+        vm.expectRevert(ICorporateActions.InvalidConsent.selector);
+        corporate.buyback(w(1), 11, 500, WHY, sig);
+        corporate.buyback(w(1), 10, 500, WHY, sig);
+        vm.expectPartialRevert(ICorporateActions.ConsentAlreadyUsed.selector);
+        corporate.buyback(w(1), 10, 500, WHY, sig);
+        vm.stopPrank();
+        vm.expectRevert(abi.encodeWithSelector(INavOracle.TradingUnavailable.selector, INavOracle.NavState.Expired));
+        _order(1, 1, PAR);
+    }
+
+    function test_TC_G15_split() public {
+        uint256 o = _order(1, 100, PAR);
+        vm.startPrank(p.compliance);
+        cases.freezeAmount(w(2), 10, WHY);
+        bytes32 pledgeCase = cases.proposePledge(w(2), 20, keccak256("bank"), WHY);
+        vm.stopPrank();
+        vm.startPrank(p.governance);
+        cases.executeCase(pledgeCase);
+        corporate.split(2, WHY);
+        vm.stopPrank();
+        assertEq(token.totalSupply(), 2_000_000);
+        assertEq(token.balanceOfInvestor(id(1)), 2000);
+        assertEq(_nav().navPerToken, 5_000_000);
+        assertEq(_nav().minPrice, 450);
+        assertEq(_nav().maxPrice, 550);
+        assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Cancelled));
+        (, uint256 pledged, uint256 frozen) = token.encumbrancesOf(w(2));
+        assertEq(pledged, 40);
+        assertEq(frozen, 20);
+        (, uint256 amount,) = token.pledgeOf(pledgeCase);
+        assertEq(amount, 40);
+    }
+
+    /// 名册按人计票,挂单和质押不影响表决权
+    function test_TC_G17_votingRoll() public {
+        _bindSecond(1);
+        vm.prank(w(1));
+        token.transfer(w2(1), 100);
+        _order(1, 400, PAR);
+        vm.prank(p.compliance);
+        bytes32 caseId = cases.proposePledge(w(1), 300, keccak256("bank"), WHY);
+        vm.prank(p.governance);
+        cases.executeCase(caseId);
+        skip(1);
+        uint48 at = uint48(block.timestamp - 1);
+        bytes32[] memory roll = token.holdersAt(at);
+        assertEq(roll.length, 3);
+        assertEq(token.balanceOfInvestorAt(id(1), at), 1000);
+    }
+
+    function test_companyWithdrawal() public {
+        _expectUnauthorized(p.treasurer);
+        vm.prank(p.treasurer);
+        voucher.requestCompanyWithdrawal(1);
+        vm.prank(p.governance);
+        uint256 r = voucher.requestCompanyWithdrawal(1000);
+        vm.prank(p.treasuryReviewer);
+        voucher.completeWithdrawal(r, "x");
+        assertEq(_balance(COMPANY), 1_000_000_000 - 1000);
+    }
+}

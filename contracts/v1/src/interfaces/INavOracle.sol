@@ -5,15 +5,29 @@ pragma solidity 0.8.24;
 /// @notice navPerToken 的单位是 1e-6 结算货币;price 与 navTotal 的单位是 0.01 结算货币(分)。
 interface INavOracle {
     /// @dev PendingNotice:新 NAV 公示期;AwaitingExDividend:已过分红基准时点但尚未除息
-    enum NavState { None, Active, PendingNotice, AwaitingExDividend, Expired, Unusable }
-    enum AdjustmentKind { Issue, Buyback, CapitalReduction, Split, Dividend, DividendCancelled }
+    enum NavState {
+        None,
+        Active,
+        PendingNotice,
+        AwaitingExDividend,
+        Expired,
+        Unusable
+    }
+    enum AdjustmentKind {
+        Issue,
+        Buyback,
+        CapitalReduction,
+        Split,
+        Dividend,
+        DividendCancelled
+    }
 
     struct NavReport {
         bytes32 reportHash;
-        uint64 cutoffAt;                 // 审计截止日
-        uint64 effectiveAt;              // 不早于复核时间 + 公示期
-        uint256 navTotal;                // 分
-        bytes32[] includedAdjustments;   // 截止日后、但报告已计入的调整编号,避免重复扣减
+        uint64 cutoffAt; // 审计截止日
+        uint64 effectiveAt; // 不早于复核时间 + 公示期
+        uint256 navTotal; // 分
+        bytes32[] includedAdjustments; // 截止日后、但报告已计入的调整编号,避免重复扣减
     }
 
     /// @dev NAV 生效、区间变更、公司行为和除息都会产生新版本;版本只增不改
@@ -27,7 +41,14 @@ interface INavOracle {
         uint64 expiresAt;
     }
 
-    event NavSubmitted(uint256 indexed navId, bytes32 indexed reportHash, address indexed submitter, uint256 navTotal, uint64 cutoffAt, uint64 effectiveAt);
+    event NavSubmitted(
+        uint256 indexed navId,
+        bytes32 indexed reportHash,
+        address indexed submitter,
+        uint256 navTotal,
+        uint64 cutoffAt,
+        uint64 effectiveAt
+    );
     /// @param effectiveAt 复核通过时为最终生效时间;驳回或撤回时为 0
     event NavReviewed(uint256 indexed navId, address indexed reviewer, bool approved, uint64 effectiveAt);
     event BandScheduled(uint16 oldBps, uint16 newBps, uint64 effectiveAt);
@@ -35,7 +56,9 @@ interface INavOracle {
     event ExDividendScheduled(bytes32 indexed adjustmentId, uint64 recordAt);
     event AuditorChanged(address indexed oldAuditor, address indexed newAuditor);
     event AdjustmentApplied(bytes32 indexed adjustmentId, AdjustmentKind indexed kind, uint256 amount);
-    event PriceVersionCreated(uint256 indexed version, uint256 indexed navId, uint256 navPerToken, uint256 minPrice, uint256 maxPrice);
+    event PriceVersionCreated(
+        uint256 indexed version, uint256 indexed navId, uint256 navPerToken, uint256 minPrice, uint256 maxPrice
+    );
 
     error InvalidAuditorSignature();
     error SelfReviewNotAllowed(address account);

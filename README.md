@@ -8,7 +8,7 @@
 
 | 目录 | 内容 | 状态 |
 |---|---|---|
-| `contracts/v1/interfaces/` | 首版完整合约的接口 | 已定稿,合约实现开发中 |
+| `contracts/v1/` | 首版完整合约:名册、股权代币、净值、挂单交易、资金凭证、分红、公司行为 | 已完成开发和测试,未审计,尚未接入测试链 |
 | `contracts/sto-contracts/` | 合约原型:50 人名额与价格护栏 | 已完成,测试链目前部署的就是它 |
 | `devnet/` | 本地 4 节点测试链和部署脚本 | 第一版已完成 |
 
@@ -37,7 +37,9 @@ git clone --depth 1 --branch v1.9.7 https://github.com/foundry-rs/forge-std lib/
 forge test -vvv
 ```
 
-规则与默认参数见 [合约原型说明](contracts/sto-contracts/README.md)。
+以上是合约原型的测试。首版完整合约的安装和测试命令见 [contracts/v1/README.md](contracts/v1/README.md)。
+
+原型的规则与默认参数见 [合约原型说明](contracts/sto-contracts/README.md)。
 
 ## 密钥
 

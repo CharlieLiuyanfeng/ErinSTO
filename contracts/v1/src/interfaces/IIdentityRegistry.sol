@@ -5,12 +5,18 @@ pragma solidity 0.8.24;
 /// @notice 一个 investorId 对应一名自然人或法人,最多绑定 5 个钱包。链上只存哈希,不存姓名和证件号。
 interface IIdentityRegistry {
     /// @dev Estate:遗产账户,继续占名额、计分红,不能买入(G-06)
-    enum InvestorStatus { None, Active, Suspended, Estate, Revoked }
+    enum InvestorStatus {
+        None,
+        Active,
+        Suspended,
+        Estate,
+        Revoked
+    }
 
     struct Investor {
         InvestorStatus status;
-        uint64 kycExpiry;    // 0 表示不过期
-        bytes32 kycHash;     // 链下 KYC 档案的加盐哈希
+        uint64 kycExpiry; // 0 表示不过期
+        bytes32 kycHash; // 链下 KYC 档案的加盐哈希
     }
 
     event InvestorRegistered(bytes32 indexed investorId, address indexed wallet, uint64 kycExpiry, bytes32 kycHash);

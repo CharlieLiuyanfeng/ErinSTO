@@ -6,8 +6,19 @@ import {ISettlement} from "./ISettlement.sol";
 /// @title 法币托管凭证
 /// @notice 1 单位凭证对应托管账户中的 0.01 结算货币。没有股东间转让入口(S-14)。
 interface ICashVoucher is ISettlement {
-    enum DepositStatus { None, Proposed, Confirmed, Rejected, Reversed }
-    enum WithdrawalStatus { None, Pending, Completed, Failed }
+    enum DepositStatus {
+        None,
+        Proposed,
+        Confirmed,
+        Rejected,
+        Reversed
+    }
+    enum WithdrawalStatus {
+        None,
+        Pending,
+        Completed,
+        Failed
+    }
 
     struct Deposit {
         bytes32 account;
