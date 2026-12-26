@@ -1,0 +1,98 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import { config } from './config.ts';
+
+export type Row = Record<string, any>;
+export interface Q { query(sql: string, params?: unknown[]): Promise<Row[]> }
+interface Db extends Q { tx<T>(fn: (q: Q) => Promise<T>): Promise<T>; close(): Promise<void> }
+
+let db: Db;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (k text PRIMARY KEY, v text NOT NULL);
+CREATE TABLE IF NOT EXISTS users (
+  id serial PRIMARY KEY, username text UNIQUE NOT NULL, pw_hash text NOT NULL, pin_hash text NOT NULL,
+  role text NOT NULL, display_name text NOT NULL, disabled boolean NOT NULL DEFAULT false,
+  failures int NOT NULL DEFAULT 0, locked_until timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS sessions (token_hash text PRIMARY KEY, user_id int NOT NULL REFERENCES users(id), expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS wallets (
+  address text PRIMARY KEY, user_id int NOT NULL REFERENCES users(id), key_enc text NOT NULL,
+  active boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_wallet ON wallets(user_id) WHERE active;
+-- 准入档案。姓名、证件号等为密文;链上只有 kyc_hash 和 investor_id
+CREATE TABLE IF NOT EXISTS investors (
+  id serial PRIMARY KEY, user_id int UNIQUE NOT NULL REFERENCES users(id), member_no text UNIQUE,
+  investor_id text UNIQUE, kind text NOT NULL, pii_enc text NOT NULL, salt text NOT NULL, kyc_hash text NOT NULL,
+  kyc_expiry bigint NOT NULL DEFAULT 0, status text NOT NULL, reason text, decided_by int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(), decided_at timestamptz);
+CREATE TABLE IF NOT EXISTS documents (
+  hash text PRIMARY KEY, name text NOT NULL, mime text NOT NULL, content bytea NOT NULL, visibility text NOT NULL DEFAULT 'staff',
+  uploaded_by int REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS nav_reports (
+  id serial PRIMARY KEY, period text NOT NULL, report_hash text NOT NULL REFERENCES documents(hash), cutoff_at bigint NOT NULL,
+  effective_at bigint NOT NULL, nav_total text NOT NULL, included jsonb NOT NULL DEFAULT '[]', status text NOT NULL,
+  auditor_sig text, signed_by int REFERENCES users(id), nav_id text, submitted_by int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS deposits (
+  id serial PRIMARY KEY, investor_ref int REFERENCES investors(id), account text NOT NULL, amount text NOT NULL, payer_enc text NOT NULL,
+  bank_ref_enc text NOT NULL, bank_ref text UNIQUE, status text NOT NULL, note text, treasurer_id int REFERENCES users(id),
+  reviewer_id int REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS withdrawals (
+  request_id text PRIMARY KEY, bank_ref_enc text, bank_ref text, paid_by int REFERENCES users(id), paid_at timestamptz, note text);
+CREATE TABLE IF NOT EXISTS gov_proposals (
+  id serial PRIMARY KEY, kind text NOT NULL, title text NOT NULL, detail jsonb NOT NULL, target text NOT NULL, data text NOT NULL,
+  evidence_hash text, status text NOT NULL DEFAULT 'open', tx_hash text, error text, created_by int REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz);
+CREATE TABLE IF NOT EXISTS gov_signatures (
+  proposal_id int NOT NULL REFERENCES gov_proposals(id), user_id int NOT NULL REFERENCES users(id), signer text NOT NULL,
+  nonce text NOT NULL, signature text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (proposal_id, signer, nonce));
+CREATE TABLE IF NOT EXISTS wallet_requests (
+  id serial PRIMARY KEY, user_id int NOT NULL REFERENCES users(id), old_wallet text NOT NULL, new_wallet text NOT NULL, reason text NOT NULL,
+  status text NOT NULL, case_id text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS tx_log (
+  id serial PRIMARY KEY, user_id int REFERENCES users(id), idem_key text, contract text NOT NULL, fn text NOT NULL, args jsonb NOT NULL,
+  status text NOT NULL, tx_hash text, error text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS idempotency (user_id int NOT NULL, key text NOT NULL, status int, body text, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (user_id, key));
+CREATE TABLE IF NOT EXISTS events (
+  block bigint NOT NULL, log_index int NOT NULL, ts bigint NOT NULL, tx_hash text NOT NULL, contract text NOT NULL, name text NOT NULL,
+  args jsonb NOT NULL, PRIMARY KEY (block, log_index));
+CREATE INDEX IF NOT EXISTS events_name ON events(contract, name);
+CREATE TABLE IF NOT EXISTS audit (
+  id serial PRIMARY KEY, user_id int REFERENCES users(id), action text NOT NULL, detail jsonb NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT now());
+`;
+
+export async function openDb(): Promise<void> {
+  if (config.databaseUrl) {
+    const { default: pg } = await import('pg');
+    const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 8 });
+    db = {
+      query: async (s, p) => (await pool.query(s, p as any[])).rows,
+      tx: async (fn) => {
+        const c = await pool.connect();
+        try { await c.query('BEGIN'); const r = await fn({ query: async (s, p) => (await c.query(s, p as any[])).rows }); await c.query('COMMIT'); return r; }
+        catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+      },
+      close: () => pool.end(),
+    };
+    await pool.query(SCHEMA);
+  } else {
+    const { PGlite } = await import('@electric-sql/pglite');
+    const dir = path.join(config.dataDir, 'pg');
+    fs.mkdirSync(dir, { recursive: true });
+    const lite = await PGlite.create(dir);
+    db = {
+      query: async (s, p) => (await lite.query(s, p as any[])).rows as Row[],
+      tx: (fn) => lite.transaction((t) => fn({ query: async (s, p) => (await t.query(s, p as any[])).rows as Row[] })) as Promise<any>,
+      close: () => lite.close(),
+    };
+    await lite.exec(SCHEMA);
+  }
+}
+export const q = (sql: string, params?: unknown[]) => db.query(sql, params);
+export const one = async (sql: string, params?: unknown[]): Promise<Row | undefined> => (await db.query(sql, params))[0];
+export const tx = <T>(fn: (q: Q) => Promise<T>) => db.tx(fn);
+export const closeDb = () => db.close();
+export const getMeta = async (k: string) => (await one('SELECT v FROM meta WHERE k=$1', [k]))?.v as string | undefined;
+export const setMeta = (k: string, v: string) => q('INSERT INTO meta VALUES ($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', [k, v]);
+export const audit = (userId: number | null, action: string, detail: Row = {}) =>
+  q('INSERT INTO audit(user_id,action,detail) VALUES ($1,$2,$3)', [userId, action, JSON.stringify(detail)]);

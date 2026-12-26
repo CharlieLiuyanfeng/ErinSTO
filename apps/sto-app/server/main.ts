@@ -1,0 +1,67 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import fstatic from '@fastify/static';
+import type { Hex } from 'viem';
+import { config, ROOT } from './config.ts';
+import { closeDb, getMeta, one, openDb, setMeta } from './db.ts';
+import { connect, dep, explain, onAfterTx, pub } from './chain.ts';
+import { checkSameChain, syncEvents } from './indexer.ts';
+import { authRoutes, big, need } from './auth.ts';
+import { portalRoutes } from './routes-portal.ts';
+import { adminRoutes } from './routes-admin.ts';
+import { startKeeper } from './keeper.ts';
+import { AppError } from './errors.ts';
+import { randomHex32 } from './crypto.ts';
+
+export async function boot() {
+  await openDb();
+  await connect();
+  await checkSameChain();
+  if (!(await getMeta('bank_salt'))) await setMeta('bank_salt', randomHex32());
+  if (!(await getMeta('company_name'))) await setMeta('company_name', process.env.COMPANY_NAME ?? '示例公司');
+  onAfterTx(syncEvents);
+  await syncEvents();
+}
+
+export async function buildApp() {
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' }, bodyLimit: 15 * 1024 * 1024 });
+  app.setReplySerializer((p) => JSON.stringify(p, big));
+  await app.register(cookie);
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('x-content-type-options', 'nosniff').header('x-frame-options', 'DENY').header('referrer-policy', 'no-referrer')
+      .header('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  });
+  app.setErrorHandler((e, req, reply) => {
+    const x = (e as any).validation || (e as any).statusCode < 500 && !(e instanceof AppError) ? new AppError('请求格式不正确', 'BAD_REQUEST', (e as any).statusCode ?? 400) : explain(e);
+    if (x.status >= 500) req.log.error(e);
+    // 内部错误不把细节返回给浏览器
+    reply.status(x.status).send({ error: x.code === 'INTERNAL' ? '系统内部错误，请稍后重试' : x.message, code: x.code });
+  });
+  authRoutes(app); portalRoutes(app); adminRoutes(app);
+  app.get('/api/docs/:hash', { preHandler: need() }, async (req: any, reply) => {
+    const d = await one(`SELECT d.name,d.mime,d.content,EXISTS(SELECT 1 FROM nav_reports r WHERE r.report_hash=d.hash AND r.status='approved') AS public FROM documents d WHERE hash=$1`, [String(req.params.hash).toLowerCase()]);
+    // 股东只能下载已通过复核的净值报告
+    if (!d || (req.user.role === 'shareholder' && !d.public)) throw new AppError('文件不存在', 'NOT_FOUND', 404);
+    return reply.type('application/octet-stream').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`).send(Buffer.from(d.content));
+  });
+  app.get('/api/health', async () => ({ ok: true, block: (await pub.getBlockNumber()).toString(), chainId: dep.chainId }));
+  const dist = path.join(ROOT, 'dist');
+  if (fs.existsSync(dist)) {
+    await app.register(fstatic, { root: dist });
+    app.get('/', (_r, reply) => reply.redirect('/portal/'));
+  }
+  return app;
+}
+
+if (import.meta.main) {
+  await boot();
+  const app = await buildApp();
+  const keys = fs.existsSync(config.keysFile) ? JSON.parse(fs.readFileSync(config.keysFile, 'utf8')) : {};
+  const stop = keys.service ? startKeeper(keys.service as Hex, config.keeperSeconds, (m) => console.log(new Date().toISOString(), m)) : () => {};
+  await app.listen({ port: config.port, host: config.host });
+  console.log(`股东门户 http://${config.host}:${config.port}/portal/\n管理后台 http://${config.host}:${config.port}/admin/`);
+  const bye = async () => { stop(); await app.close(); await closeDb(); process.exit(0); };
+  process.on('SIGINT', bye); process.on('SIGTERM', bye);
+}
