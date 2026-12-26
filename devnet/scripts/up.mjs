@@ -1,7 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { RPC_URLS, ROOT, connect, sleep } from "../lib/env.mjs";
 
-execFileSync("docker", ["compose", "up", "-d"], { cwd: ROOT, stdio: "inherit" });
+try {
+  execFileSync("docker", ["info"], { stdio: "ignore" });
+} catch {
+  console.error("Docker 没有运行或没有安装。请先打开 Docker Desktop,等它显示正在运行后再试");
+  process.exit(1);
+}
+try {
+  execFileSync("docker", ["compose", "up", "-d"], { cwd: ROOT, stdio: "inherit" });
+} catch {
+  console.error("节点没有启动,原因见上方 Docker 的输出。常见原因是本机 8545 至 8548 或 9545 端口已被占用");
+  process.exit(1);
+}
 const nodes = RPC_URLS.map((u) => connect(u));
 const deadline = Date.now() + 120_000;
 let heights = [];

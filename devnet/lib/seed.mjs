@@ -1,46 +1,33 @@
 import { Wallet, id } from "ethers";
-import { KEYS, PARAMS, TX, sleep } from "./env.mjs";
-import { execAsGovernance } from "./safe.mjs";
+import { KEYS } from "./env.mjs";
+import { actions } from "./actions.mjs";
 
-export const HOLDINGS = [400_000n, 250_000n, 200_000n, 100_000n, 50_000n]; // 第 6 名虚构股东只在白名单,没有持仓
-export const CASH = 5_000_000n * 10n ** 6n;
+const SUPPLY = 1_000_000n;
+const HOLDINGS = [400_000n, 250_000n, 200_000n, 100_000n, 50_000n, 0n]; // 第 6 名虚构股东只在白名单,没有持仓
+const CASH = 500_000_000n; // 每人 5,000,000.00
+const COMPANY_CASH = 1_000_000_000n;
+const NAV_TOTAL = 1_000_000_000n; // 10,000,000.00,即每枚 10.00
 
-const wait = async (p) => (await p).wait();
+/** 登记虚构股东、发行、双人入金、发布首个 NAV。返回写入 deployments/seed.json 的内容 */
+export async function seed(d, log = console.log) {
+  const { sender, contracts: c } = d;
+  if ((await c.ShareToken.totalSupply()) !== 0n) throw new Error("初始发行已经完成,不能重复。请先 npm run deploy 部署一套新合约");
+  const a = actions(d);
+  const people = KEYS.shareholders.map((k, i) => ({ investorId: id(`demo-investor-${i + 1}`), wallet: new Wallet(k).address, shares: HOLDINGS[i] }));
 
-export async function publishNav(c, provider, navPerToken) {
-  const submitter = new Wallet(KEYS.navSubmitter, provider), reviewer = new Wallet(KEYS.navReviewer, provider);
-  await wait(c.NavOracle.connect(submitter).proposeNav(id(`demo-report-${navPerToken}`), 202612, navPerToken * PARAMS.genesisSupply, navPerToken, 0, TX));
-  await wait(c.NavOracle.connect(reviewer).approveNav(await c.NavOracle.proposedReportId(), TX));
-  // eth_call 使用最新区块的时间戳,所以按区块时间等待
-  const start = (await c.NavOracle.version((await c.NavOracle.versionCount()) - 1n)).startsAt;
-  while (BigInt((await provider.getBlock("latest")).timestamp) < start) await sleep(500);
-}
-
-export async function seed(c, provider, safeAddress, log = console.log) {
-  if (await c.EquityToken.genesisDone()) throw new Error("初始发行已经完成,不能重复。请先 npm run deploy 部署一套新合约");
-  const compliance = new Wallet(KEYS.compliance, provider), treasurer = new Wallet(KEYS.treasurer, provider);
-  const people = KEYS.shareholders.map((k) => new Wallet(k, provider));
-  let n = await compliance.getNonce();
-  const registers = [];
-  for (const [i, p] of people.entries()) {
-    registers.push(await c.IdentityRegistry.connect(compliance).register(p.address, id(`demo-investor-${i + 1}`), { ...TX, nonce: n++, gasLimit: 500_000 }));
-  }
-  await Promise.all(registers.map((t) => t.wait()));
+  await Promise.all(people.map((p) => a.register(p.investorId, p.wallet)));
   log(`  已登记 ${people.length} 名虚构股东`);
 
-  await execAsGovernance({
-    safeAddress, signerKeys: KEYS.governanceSigners, sender: new Wallet(KEYS.deployer, provider), to: c.EquityToken.target,
-    data: c.EquityToken.interface.encodeFunctionData("genesisMint", [people.slice(0, HOLDINGS.length).map((p) => p.address), HOLDINGS]),
-  });
-  log(`  已向 ${HOLDINGS.length} 人发行 ${PARAMS.genesisSupply} 枚`);
-
-  n = await treasurer.getNonce();
-  const mints = [];
-  for (const p of people) mints.push(await c.DevVoucher.connect(treasurer).mint(p.address, CASH, { ...TX, nonce: n++, gasLimit: 200_000 }));
-  await Promise.all(mints.map((t) => t.wait()));
-  await Promise.all(people.map((p) => wait(c.DevVoucher.connect(p).approve(c.ShareMarket.target, 2n ** 256n - 1n, TX))));
-  log("  已发放测试凭证");
-
-  await publishNav(c, provider, 10_000_000n);
-  log("  首个 NAV 10.00 已生效");
+  const holders = people.filter((p) => p.shares);
+  const company = await c.CashVoucher.companyAccount();
+  const [effectiveAt] = await Promise.all([
+    a.submitNav(NAV_TOTAL),
+    a.govern(c.ShareToken, "genesisMint", holders.map((p) => p.wallet), holders.map((p) => p.shares), SUPPLY),
+    ...people.map((p) => a.deposit(p.investorId, CASH)),
+    a.deposit(company, COMPANY_CASH),
+  ]);
+  log(`  多签已向 ${holders.length} 人发行 ${SUPPLY} 枚,入金已由两人核对`);
+  await sender.waitUntil(effectiveAt);
+  log("  首个 NAV 10.00 已生效,可成交区间 9.00 至 11.00");
+  return { shareholders: people.map((p) => ({ ...p, shares: p.shares.toString() })), companyAccount: company, navTotal: NAV_TOTAL.toString() };
 }

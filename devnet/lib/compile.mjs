@@ -13,13 +13,15 @@ function solFiles(dir) {
   });
 }
 
-/** 用 solc 0.8.24 编译合约目录的 src 和本目录的 DevVoucher;源码未变时读取缓存 */
+/** 用 solc 0.8.24 编译合约目录的 src、script 和本目录的 DevConfigurator;源码未变时读取缓存 */
 export function compile() {
-  const srcDir = join(CONTRACTS_DIR, "src");
-  if (!existsSync(srcDir)) throw new Error(`找不到合约源码 ${srcDir},可用环境变量 CONTRACTS_DIR 指定`);
   const sources = {};
-  for (const f of solFiles(srcDir)) sources["src" + f.slice(srcDir.length).replaceAll("\\", "/")] = { content: readFileSync(f, "utf8") };
-  sources["dev/DevVoucher.sol"] = { content: readFileSync(join(ROOT, "contracts/DevVoucher.sol"), "utf8") };
+  for (const sub of ["src", "script"]) {
+    const dir = join(CONTRACTS_DIR, sub);
+    if (!existsSync(dir)) throw new Error(`找不到合约源码 ${dir},可用环境变量 CONTRACTS_DIR 指定`);
+    for (const f of solFiles(dir)) sources[sub + f.slice(dir.length).replaceAll("\\", "/")] = { content: readFileSync(f, "utf8") };
+  }
+  sources["dev/DevConfigurator.sol"] = { content: readFileSync(join(ROOT, "contracts/DevConfigurator.sol"), "utf8") };
 
   const hash = createHash("sha256").update(JSON.stringify(sources)).digest("hex");
   const cache = resolve(ROOT, "artifacts/contracts.json");
@@ -47,8 +49,9 @@ export function compile() {
   if (errors.length) throw new Error(errors.map((e) => e.formattedMessage).join("\n"));
 
   const artifacts = {};
+  const fromOz = ["@openzeppelin/contracts/access/manager/AccessManager.sol", "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol"];
   for (const [file, units] of Object.entries(out.contracts)) {
-    if (!(file in sources)) continue;
+    if (!(file in sources) && !fromOz.includes(file)) continue;
     for (const [name, c] of Object.entries(units)) artifacts[name] = { abi: c.abi, bytecode: "0x" + c.evm.bytecode.object };
   }
   mkdirSync(resolve(ROOT, "artifacts"), { recursive: true });

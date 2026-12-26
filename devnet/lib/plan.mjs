@@ -1,68 +1,112 @@
-import { Contract, ContractFactory, Wallet } from "ethers";
+import { Contract, ContractFactory, Interface, Wallet, getCreateAddress, hexlify, toUtf8Bytes } from "ethers";
 import { compile } from "./compile.mjs";
-import { KEYS, PARAMS, TX, connect, requireLocalChain } from "./env.mjs";
-import { deploySafe, execAsGovernance } from "./safe.mjs";
+import { KEYS, PARAMS, connect, requireLocalChain } from "./env.mjs";
+import { SAFE_ARTIFACTS, planSafe } from "./safe.mjs";
+import { Sender } from "./tx.mjs";
 
 const addr = (k) => new Wallet(k).address;
+export const CONTRACTS = ["AccessManager", "IdentityRegistry", "ShareToken", "NavOracle", "ShareExchange", "CashVoucher",
+  "DividendDistributor", "CaseController", "CorporateActions"];
 
 /**
- * 部署合约、授予角色、设置参数。不登记股东、不发行、不提交 NAV。
- * 完整合约就绪后只需改这个文件。
+ * 部署合约、授予角色、交接管理员。不登记股东、不发行、不提交 NAV。
+ * 部署顺序和构造参数与 script/StoDeployment.sol 的 deployAll 一致;权限表直接执行该文件的 configure 和 handOver。
+ * 合约地址由部署者序号预先算出,所以全部交易可以一次发出,不必逐笔等待。
+ * @param overrides 覆盖 PARAMS 中的参数
  */
-export async function deployAll(log = console.log) {
+export async function deployAll({ log = console.log, ...overrides } = {}) {
+  const params = { ...PARAMS, ...overrides };
   const provider = connect();
   await requireLocalChain(provider);
-  const deployer = new Wallet(KEYS.deployer, provider);
   const artifacts = compile();
+  const sender = new Sender(provider, artifacts);
   const deployedBlock = await provider.getBlockNumber();
+  const deployer = addr(KEYS.deployer);
 
-  const create = async (name, ...args) => {
-    const { abi, bytecode } = artifacts[name];
-    const c = await new ContractFactory(abi, bytecode, deployer).deploy(...args, TX);
-    await c.waitForDeployment();
-    const address = await c.getAddress();
-    log(`  ${name.padEnd(18)} ${address}`);
-    return new Contract(address, abi, deployer);
+  const pending = [];
+  const create = async (label, { abi, bytecode }, ...args) => {
+    const { data } = await new ContractFactory(abi, bytecode).getDeployTransaction(...args);
+    const nonce = await sender.nonce(deployer);
+    pending.push(sender.sendAt(KEYS.deployer, nonce, { to: null, data }, `部署 ${label}`));
+    return getCreateAddress({ from: deployer, nonce });
+  };
+  const proxy = async (name, args) => {
+    const implementation = await create(`${name} 实现`, artifacts[name]);
+    const init = new Interface(artifacts[name].abi).encodeFunctionData("initialize", args);
+    return create(name, artifacts.ERC1967Proxy, implementation, init);
   };
 
-  const safeAddress = await deploySafe(deployer, KEYS.governanceSigners.map(addr), PARAMS.governanceThreshold);
-  log(`  ${"Safe 治理多签".padEnd(14)} ${safeAddress}`);
-  const compliance = addr(KEYS.compliance);
+  const safeParts = {};
+  for (const [part, artifact] of Object.entries(SAFE_ARTIFACTS)) safeParts[part] = await create(`Safe ${part}`, artifact);
+  const safe = planSafe(safeParts, KEYS.governanceSigners.map(addr), params.governanceThreshold);
+  pending.push(sender.sendRaw(KEYS.deployer, safe.tx, "创建治理多签"));
 
-  const registry = await create("IdentityRegistry", safeAddress, compliance);
-  const equity = await create("EquityToken", "Demo Equity", "DEMO", registry.target, PARAMS.genesisSupply, 0, safeAddress, compliance);
-  const oracle = await create("NavOracle", equity.target, 10_000, PARAMS.bandBps, PARAMS.noticePeriod, PARAMS.navValidity,
-    safeAddress, addr(KEYS.navSubmitter), addr(KEYS.navReviewer));
-  const voucher = await create("DevVoucher", addr(KEYS.treasurer));
-  const market = await create("ShareMarket", equity.target, oracle.target, voucher.target, safeAddress, compliance);
+  const auditor = addr(KEYS.auditor), currency = hexlify(toUtf8Bytes(params.currency));
+  const manager = await create("AccessManager", artifacts.AccessManager, deployer);
+  const registry = await proxy("IdentityRegistry", [manager]);
+  const token = await proxy("ShareToken", [params.name, params.symbol, manager, registry]);
+  const oracle = await create("NavOracle", artifacts.NavOracle, manager, token, auditor, params.bandBps, params.noticePeriod, params.navValidity);
+  const voucher = await create("CashVoucher", artifacts.CashVoucher, manager, registry, token, currency);
+  const exchange = await create("ShareExchange", artifacts.ShareExchange, manager, registry, token, oracle, voucher, params.rofrEnabled, params.rofrNotice);
+  const distributor = await create("DividendDistributor", artifacts.DividendDistributor, manager, registry, token, oracle, voucher);
+  const cases = await create("CaseController", artifacts.CaseController, manager, registry, token, exchange, params.caseDelay, params.caseTtl);
+  const corporate = await create("CorporateActions", artifacts.CorporateActions, manager, registry, token, oracle, voucher, exchange);
 
-  await execAsGovernance({
-    safeAddress, signerKeys: KEYS.governanceSigners, sender: deployer, to: equity.target,
-    data: equity.interface.encodeFunctionData("grantRole", [await equity.MARKET_ROLE(), market.target]),
-  });
-  log("  已由多签授予 ShareMarket 交易角色");
+  // 授权执行器在构造函数里完成授权和交接,所以先授予它的预定地址管理员,之后部署者放弃管理员
+  const m = new Contract(manager, artifacts.AccessManager.abi, provider);
+  const grantNonce = await sender.nonce(deployer);
+  const configurator = getCreateAddress({ from: deployer, nonce: grantNonce + 1 });
+  pending.push(sender.sendAt(KEYS.deployer, grantNonce, { to: manager, data: m.interface.encodeFunctionData("grantRole", [0, configurator, 0]) }, "临时授权"));
+  await create("DevConfigurator", artifacts.DevConfigurator,
+    { manager, registry, token, oracle, voucher, exchange, distributor, cases, corporate },
+    {
+      governance: safe.address, compliance: addr(KEYS.compliance), navSubmitter: addr(KEYS.navSubmitter), navReviewer: addr(KEYS.navReviewer),
+      treasurer: addr(KEYS.treasurer), treasuryReviewer: addr(KEYS.treasuryReviewer), reconciler: addr(KEYS.reconciler),
+    },
+    {
+      name: params.name, symbol: params.symbol, currency, auditor, bandBps: params.bandBps, navNotice: params.noticePeriod, navValidity: params.navValidity,
+      rofrEnabled: params.rofrEnabled, rofrNotice: params.rofrNotice, caseDelay: params.caseDelay, caseTtl: params.caseTtl, adminDelay: params.adminDelay,
+    });
+  pending.push(sender.send(KEYS.deployer, m, "renounceRole", 0, deployer));
 
-  const prototype = { IdentityRegistry: registry, EquityToken: equity, NavOracle: oracle, ShareMarket: market, DevVoucher: voucher };
-  return { provider, artifacts, deployedBlock, safeAddress, prototype };
+  const results = await Promise.allSettled(pending);
+  const failed = results.filter((r) => r.status === "rejected");
+  if (failed.length) throw new Error(failed.map((r) => r.reason.message).join("\n"));
+  for (const who of [deployer, configurator]) {
+    if ((await m.hasRole(0, who)).isMember) throw new Error(`${who} 仍是管理员,交接没有完成`);
+  }
+
+  const addresses = {
+    AccessManager: manager, IdentityRegistry: registry, ShareToken: token, NavOracle: oracle, ShareExchange: exchange,
+    CashVoucher: voucher, DividendDistributor: distributor, CaseController: cases, CorporateActions: corporate,
+  };
+  log(`  ${"GovernanceMultisig".padEnd(20)} ${safe.address}`);
+  for (const name of CONTRACTS) log(`  ${name.padEnd(20)} ${addresses[name]}`);
+  log("  角色已授予,管理员已交给治理多签,部署者没有任何权限");
+  return { provider, sender, artifacts, deployedBlock, params, safeAddress: safe.address, contracts: bind(addresses, artifacts, provider) };
 }
 
-/** 从部署结果恢复可调用的合约对象 */
+const bind = (addresses, artifacts, provider) =>
+  Object.fromEntries(CONTRACTS.map((n) => [n, new Contract(addresses[n], artifacts[n].abi, provider)]));
+
+/** 从 deployments/local.json 恢复成 deployAll 的返回结构 */
 export function attach(deployment, provider) {
   const artifacts = compile();
-  return Object.fromEntries(Object.entries(deployment.prototype).map(([n, a]) => [n, new Contract(a, artifacts[n].abi, provider)]));
+  return {
+    provider, artifacts, sender: new Sender(provider, artifacts), safeAddress: deployment.contracts.GovernanceMultisig,
+    contracts: bind(deployment.contracts, artifacts, provider),
+  };
 }
 
-export function toJson({ deployedBlock, safeAddress, prototype }, rpcUrl, chainId) {
-  const names = ["AccessManager", "IdentityRegistry", "ShareToken", "NavOracle", "ShareExchange", "CashVoucher",
-    "DividendDistributor", "CaseController", "CorporateActions"];
+export function toJson({ deployedBlock, safeAddress, contracts, params }, rpcUrl, chainId) {
   return {
-    stage: "prototype",
+    stage: "v1",
     chainId, rpcUrl, deployedBlock,
-    contracts: { GovernanceMultisig: safeAddress, ...Object.fromEntries(names.map((n) => [n, null])) },
-    prototype: Object.fromEntries(Object.entries(prototype).map(([n, c]) => [n, c.target])),
+    contracts: { GovernanceMultisig: safeAddress, ...Object.fromEntries(Object.entries(contracts).map(([n, c]) => [n, c.target])) },
     params: {
-      bandBps: PARAMS.bandBps, noticePeriodSeconds: PARAMS.noticePeriod, navValiditySeconds: PARAMS.navValidity,
-      rofrEnabled: PARAMS.rofrEnabled, rofrNoticeSeconds: PARAMS.rofrNotice, genesisSupply: PARAMS.genesisSupply.toString(),
+      currency: params.currency, bandBps: params.bandBps, noticePeriodSeconds: params.noticePeriod, navValiditySeconds: params.navValidity,
+      rofrEnabled: params.rofrEnabled, rofrNoticeSeconds: params.rofrNotice, caseDelaySeconds: params.caseDelay, caseTtlSeconds: params.caseTtl,
+      adminDelaySeconds: params.adminDelay,
     },
   };
 }

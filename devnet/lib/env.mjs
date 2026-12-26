@@ -7,12 +7,12 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const CHAIN_ID = 20260;
 export const RPC_URLS = [8545, 8546, 8547, 8548].map((p) => `http://127.0.0.1:${p}`);
 export const RPC_URL = process.env.RPC_URL ?? RPC_URLS[0];
-export const CONTRACTS_DIR = resolve(process.env.CONTRACTS_DIR ?? resolve(ROOT, "../contracts/sto-contracts"));
+export const CONTRACTS_DIR = resolve(process.env.CONTRACTS_DIR ?? resolve(ROOT, "../contracts/v1"));
 
 // Foundry 与 Hardhat 默认使用的公开助记词。任何人都知道这些私钥,绝不能用于本地以外的网络。
 const MNEMONIC = "test test test test test test test test test test test junk";
 const root = HDNodeWallet.fromMnemonic(Mnemonic.fromPhrase(MNEMONIC), "m/44'/60'/0'/0");
-const key = (i) => root.deriveChild(i).privateKey;
+export const key = (i) => root.deriveChild(i).privateKey;
 
 export const KEYS = {
   deployer: key(0),
@@ -36,12 +36,17 @@ function seconds(name, fallback) {
 }
 
 export const PARAMS = {
-  genesisSupply: 1_000_000n,
+  name: "Demo Equity",
+  symbol: "DEMO",
+  currency: "TST",
   bandBps: 1000,
   noticePeriod: seconds("NOTICE_PERIOD_SECONDS", 10),
   navValidity: seconds("NAV_VALIDITY_SECONDS", 180 * 86400),
   rofrEnabled: false,
   rofrNotice: seconds("ROFR_NOTICE_SECONDS", 60),
+  caseDelay: 0,
+  caseTtl: 30 * 86400,
+  adminDelay: seconds("ADMIN_DELAY_SECONDS", 48 * 3600),
   governanceThreshold: 3,
 };
 
@@ -64,7 +69,8 @@ export async function requireLocalChain(provider) {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export const TX = { gasPrice: 0n, type: 0 };
+// 固定 Gas 上限,省去估算;3,000 万是合约说明建议的区块上限
+export const TX = { gasPrice: 0n, type: 0, gasLimit: 30_000_000n };
 
 export function writeJson(name, value) {
   const file = resolve(ROOT, "deployments", name);

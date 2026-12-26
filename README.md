@@ -2,43 +2,45 @@
 
 供一家公司内部使用的股权登记与转让系统,运行在许可链上,股东不超过 50 人。
 
-**目前处于开发阶段,合约没有经过第三方安全审计,不能用于真实股权或资金。**
+**目前处于开发阶段,没有经过第三方安全审计,不能用于真实股权或资金。**
 
 ## 目录
 
-| 目录 | 内容 | 状态 |
-|---|---|---|
-| `contracts/v1/` | 首版完整合约:名册、股权代币、净值、挂单交易、资金凭证、分红、公司行为 | 已完成开发和测试,未审计,尚未接入测试链 |
-| `contracts/sto-contracts/` | 合约原型:50 人名额与价格护栏 | 已完成,测试链目前部署的就是它 |
-| `apps/sto-app/` | 股东门户、管理后台和后端 | 第一版已完成;需配合首版完整合约,`devnet/` 目前部署的原型不能与它一起使用 |
-| `devnet/` | 本地 4 节点测试链和部署脚本 | 第一版已完成 |
+| 目录 | 内容 |
+|---|---|
+| `contracts/v1/` | 智能合约、部署库和测试:名册、股权代币、净值、挂单交易、资金凭证、分红、公司行为 |
+| `devnet/` | 本地 4 节点测试链和部署脚本 |
+| `apps/sto-app/` | 股东门户、管理后台和后端 |
 
-## 快速开始
+三个目录按相对路径互相读取,请不要改变位置。
 
-需要 Docker 和 Node.js 20 或更新版本。
+## 在本机启动
+
+需要 Docker 和 Node.js 22.18 或更新版本。先启动测试链并部署合约:
 
 ```
 cd devnet
-npm install
+npm ci
 npm run dev
 ```
 
-其他命令见 [devnet/README.md](devnet/README.md)。
+再启动网页和后端:
+
+```
+cd ../apps/sto-app
+npm ci
+npm run build
+npm run seed
+npm start
+```
+
+打开 http://127.0.0.1:4600/portal/ (股东门户)和 http://127.0.0.1:4600/admin/ (管理后台)。测试账户和测试步骤见 [apps/sto-app/README.md](apps/sto-app/README.md)。
+
+`devnet` 自带的 `npm run seed` 供单独测试合约时使用,不要与 `sto-app` 的 `seed` 用在同一套合约上。
 
 ## 运行合约测试
 
-需要 Foundry。依赖不入库,第一次运行前先安装:
-
-```
-cd contracts/sto-contracts
-git clone --depth 1 --branch v5.6.1 https://github.com/OpenZeppelin/openzeppelin-contracts lib/openzeppelin-contracts
-git clone --depth 1 --branch v1.9.7 https://github.com/foundry-rs/forge-std lib/forge-std
-forge test -vvv
-```
-
-以上是合约原型的测试。首版完整合约的安装和测试命令见 [contracts/v1/README.md](contracts/v1/README.md)。
-
-原型的规则与默认参数见 [合约原型说明](contracts/sto-contracts/README.md)。
+需要 Foundry。依赖不入库,安装和测试命令见 [contracts/v1/README.md](contracts/v1/README.md)。
 
 ## 密钥
 
