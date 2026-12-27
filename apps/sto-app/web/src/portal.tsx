@@ -81,7 +81,7 @@ function Mine() {
 
 function Cash() {
   const d = useData('/portal/cash'); if (!d.data) return <Loading d={d} />;
-  const { cash, ledger, deposits, withdrawals } = d.data;
+  const { cash, reserve, ledger, deposits, withdrawals } = d.data;
   return <><h1>可用资金 <span className="key">{money(cash.available)} 元</span></h1><p className="lead">余额是链上凭证，对应托管账户里的等额法币，只能用于买入、收取分红和出金。</p>
     <Figs items={[['总额', money(cash.total) + ' 元'], ['锁定中', money(cash.locked) + ' 元', '出金处理中或优先认购'], ['欠款', money(cash.debt) + ' 元']]} />
     <div className="acts"><Act small={false} label="申报入金" title="申报入金" url="/portal/deposits" pin={false} done="已申报，等待出纳核对" note="请先用本人实名账户把款项打入托管账户，再填写这笔转账的信息。出纳核对到账、第二人复核后入账。"
@@ -89,7 +89,16 @@ function Cash() {
       <Act small={false} kind="ghost" label="申请出金" title="申请出金" url="/portal/withdrawals" done="已提交，金额已锁定" note="提交后金额立即锁定。付款只打回你本人的实名账户。" fields={[{ name: 'amount', label: '金额（元）', type: 'number', hint: `最多 ${money(cash.available)}` }]} /></div>
     <h2>入金申报</h2><Table empty="没有入金申报" head={['时间', '#金额（元）', '银行流水号', '状态', '说明', '']} rows={deposits.map((x: any) => [time(x.createdAt), money(x.amount), x.bankRef, st(DEP, x.status), x.note ?? '', x.status === 'declared' ? <div className="acts"><Act kind="ghost" label="撤回" title="撤回入金申报" url={`/portal/deposits/${x.id}/withdraw`} pin={false} done="已撤回" /></div> : ''])} />
     <h2>出金</h2><Table empty="没有出金记录" head={['时间', '#金额（元）', '状态']} rows={withdrawals.map((w: any) => [time(w.ts), money(w.amount), w.status === 'pending' ? <Tag c="y">{w.paid ? '已付款，待核对' : '待付款'}</Tag> : w.status === 'completed' ? <Tag c="k">已完成</Tag> : <Tag c="r">付款失败，已退回</Tag>])} />
-    <h2>资金流水</h2><Table empty="还没有资金变动" head={['时间', '事项', '#金额（元）', '交易哈希']} rows={ledger.map((l: any) => [time(l.ts), l.what, money(l.amount), <span className="mono" title={l.tx}>{short(l.tx)}</span>])} /></>;
+    <h2>资金流水</h2><Table empty="还没有资金变动" head={['时间', '事项', '#金额（元）', '交易哈希']} rows={ledger.map((l: any) => [time(l.ts), l.what, money(l.amount), <span className="mono" title={l.tx}>{short(l.tx)}</span>])} />
+    <Reserve r={reserve} /></>;
+}
+/** 资金保障：全体合计，只读 */
+function Reserve({ r: { vouchers, last } }: { r: any }) {
+  const diff = last && BigInt(last.custodyBalance) - BigInt(last.voucherSupply);
+  return <section><h2 style={{ marginTop: 36 }}>资金保障</h2><p className="mute" style={{ marginBottom: 12 }}>凭证总量是系统里所有账户的资金合计。对账员定期拿它和托管账户的银行余额核对，银行余额不应少于凭证总量。</p>
+    <Figs items={[['凭证总量', money(vouchers) + ' 元', '当前'], ...(last ? [['银行余额', money(last.custodyBalance) + ' 元', `对账时的凭证总量 ${money(last.voucherSupply)} 元`],
+      ['最近对账', diff < 0n ? <em className="short">银行余额不足</em> : diff === 0n ? '一致' : '资金足额', <>{time(last.ts)}{diff !== 0n && `，银行余额${diff < 0n ? '少' : '多'} ${money(diff < 0n ? -diff : diff)} 元`}</>]] as [string, any, any][] : [['最近对账', '还没有对账'] as [string, any]])]} />
+    {last && <p className="mute">银行余额是对账时的数字。对账后如有新的入金或出金，当前凭证总量会与它暂时不同，下次对账时重新核对。</p>}</section>;
 }
 
 function Dividends() {

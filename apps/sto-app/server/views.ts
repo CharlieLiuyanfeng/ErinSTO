@@ -124,6 +124,12 @@ export async function cashLedger(account: Hex) {
   }
   return out.reverse();
 }
+/** 给股东看的资金保障情况：只有全体合计和最近一次对账，不含公司账户余额和任何个人的数据 */
+export async function reserve() {
+  const [vouchers, recs] = await Promise.all([read<bigint>('CashVoucher', 'totalVouchers'), events('CashVoucher', 'Reconciled')]);
+  const e = recs.at(-1);
+  return { vouchers, last: e ? { ts: e.ts, custodyBalance: e.args.custodyBalance as string, voucherSupply: e.args.voucherSupply as string } : null };
+}
 const WD = ['none', 'pending', 'completed', 'failed'];
 export async function withdrawals() {
   const [req, closed, off] = await Promise.all([events('CashVoucher', 'WithdrawalRequested'), events('CashVoucher', 'WithdrawalClosed'), q('SELECT * FROM withdrawals')]);
