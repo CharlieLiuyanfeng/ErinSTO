@@ -67,16 +67,17 @@ export function Toast() {
 }
 export const toast = (m: string) => say(m);
 
-export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password'; value?: string | boolean; hint?: string; options?: [string, string][]; optional?: boolean }
+export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password'; value?: string | boolean; hint?: string; options?: [string, string][]; optional?: boolean; /** 填完离开输入框后检查，返回要提示的问题 */ check?: (v: string) => string | false }
 export function Field({ f, v, set }: { f: FieldDef; v: any; set: (v: any) => void }) {
+  const [left, setLeft] = useState(false), bad = left && v && f.check?.(v);
   if (f.type === 'check') return <label className="check"><input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} /><span>{f.label}{f.hint && <small className="mute"> {f.hint}</small>}</span></label>;
-  const p = { value: v ?? '', required: !f.optional, onChange: (e: any) => set(e.target.value) };
+  const p = { value: v ?? '', required: !f.optional, onChange: (e: any) => set(e.target.value), onBlur: () => setLeft(true), 'aria-invalid': bad ? true : undefined };
   return <label className="field"><span>{f.label}{f.optional ? '（可不填）' : ''}</span>
     {f.type === 'select' ? <select {...p}>{f.options!.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
       : f.type === 'textarea' ? <textarea rows={3} {...p} />
       : f.type === 'file' ? <input type="file" required={!f.optional} onChange={(e) => set(e.target.files?.[0] ?? null)} />
       : <input type={f.type === 'number' ? 'text' : f.type ?? 'text'} inputMode={f.type === 'number' ? 'decimal' : undefined} autoComplete="off" {...p} />}
-    {f.hint && <small>{f.hint}</small>}</label>;
+    {f.hint && <small>{f.hint}</small>}{bad && <small className="err" role="alert">{bad}</small>}</label>;
 }
 const upload = async (f: File) => {
   if (f.size > 10 * 1024 * 1024) throw new Error('文件不能超过 10 MB');

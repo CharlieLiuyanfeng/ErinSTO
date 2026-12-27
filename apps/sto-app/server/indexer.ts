@@ -58,8 +58,9 @@ async function project(t: Q, from: bigint, to: bigint): Promise<void> {
   const evs = await t.query('SELECT contract, name, args FROM events WHERE block BETWEEN $1 AND $2 ORDER BY block, log_index', [from.toString(), to.toString()]);
   for (const { contract, name, args: a } of evs) {
     const on = `${contract}.${name}`;
-    const dep = { 'CashVoucher.DepositProposed': 'proposed', 'CashVoucher.DepositConfirmed': 'confirmed', 'CashVoucher.DepositRejected': 'rejected', 'CashVoucher.DepositReversed': 'reversed' }[on];
-    if (dep) await t.query('UPDATE deposits SET status=$2, updated_at=now() WHERE bank_ref=$1', [a.bankRef, dep]);
+    // 驳回后同一流水号可能对应多条记录，所以只推进处于前一状态的那一条，不改动已驳回的旧记录
+    const step = { 'CashVoucher.DepositProposed': ['declared', 'proposed'], 'CashVoucher.DepositConfirmed': ['proposed', 'confirmed'], 'CashVoucher.DepositRejected': ['proposed', 'rejected'], 'CashVoucher.DepositReversed': ['confirmed', 'reversed'] }[on];
+    if (step) await t.query('UPDATE deposits SET status=$3, updated_at=now() WHERE bank_ref=$1 AND status=$2', [a.bankRef, ...step]);
     else if (on === 'IdentityRegistry.InvestorRegistered') {
       const [inv] = await t.query("UPDATE investors SET status='approved', kyc_expiry=$2, decided_at=coalesce(decided_at,now()) WHERE investor_id=$1 RETURNING user_id", [a.investorId, a.kycExpiry]);
       if (inv) await t.query('UPDATE wallets SET active=true WHERE address=$1', [a.wallet]);

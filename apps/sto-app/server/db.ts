@@ -35,8 +35,11 @@ CREATE TABLE IF NOT EXISTS nav_reports (
   created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS deposits (
   id serial PRIMARY KEY, investor_ref int REFERENCES investors(id), account text NOT NULL, amount text NOT NULL, payer_enc text NOT NULL,
-  bank_ref_enc text NOT NULL, bank_ref text UNIQUE, status text NOT NULL, note text, treasurer_id int REFERENCES users(id),
+  bank_ref_enc text NOT NULL, bank_ref text, status text NOT NULL, note text, treasurer_id int REFERENCES users(id),
   reviewer_id int REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+-- 流水号由银行给定:被驳回的记录不再占用它,更正后可以重新录入。第一版建的是全表唯一约束,这里一并换掉
+ALTER TABLE deposits DROP CONSTRAINT IF EXISTS deposits_bank_ref_key;
+CREATE UNIQUE INDEX IF NOT EXISTS one_live_bank_ref ON deposits(bank_ref) WHERE status <> 'rejected';
 CREATE TABLE IF NOT EXISTS withdrawals (
   request_id text PRIMARY KEY, bank_ref_enc text, bank_ref text, paid_by int REFERENCES users(id), paid_at timestamptz, note text);
 CREATE TABLE IF NOT EXISTS gov_proposals (
