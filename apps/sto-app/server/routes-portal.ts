@@ -114,8 +114,11 @@ export function portalRoutes(app: FastifyInstance) {
   get('/account', async (u) => {
     const p = await personOfUser(u.id);
     const app = p ? await one('SELECT status,reason,created_at FROM investors WHERE id=$1', [p.id]) : null;
+    const wallets = await q('SELECT address, active, created_at FROM wallets WHERE user_id=$1 ORDER BY created_at DESC', [u.id]);
+    // 持股按钱包从链上读取：换钱包期间旧钱包已停用，但股权仍在旧钱包里
+    const held = await Promise.all(wallets.map((w) => Promise.all([read<bigint>('ShareToken', 'balanceOf', [w.address]), read<bigint>('ShareToken', 'availableOf', [w.address])])));
     return { username: u.username, person: p && { memberNo: p.memberNo, kind: p.kind, ...p.pii, status: p.status, kycExpiry: p.kycExpiry }, application: app,
-      wallets: await q('SELECT address, active, created_at FROM wallets WHERE user_id=$1 ORDER BY created_at DESC', [u.id]),
+      wallets: wallets.map((w, i) => ({ ...w, balance: held[i][0], available: held[i][1] })),
       requests: await q('SELECT id, reason, status, created_at, new_wallet FROM wallet_requests WHERE user_id=$1 ORDER BY id DESC', [u.id]) };
   });
 

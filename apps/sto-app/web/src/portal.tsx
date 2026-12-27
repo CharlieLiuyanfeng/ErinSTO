@@ -107,7 +107,8 @@ function Account() {
     {can && <div style={{ marginTop: 16 }}><label className="check"><input type="checkbox" checked={corp} onChange={(e) => setCorp(e.target.checked)} /><span>以企业名义申请</span></label>
       <Act key={String(corp)} small={false} label={a ? '重新申请' : '填写准入申请'} title="准入申请" url="/portal/application" pin={false} done="已提交，等待合规官审核" note="个人信息加密保存，链上只存哈希。"
         fields={[{ name: 'name', label: corp ? '企业全称' : '姓名' }, { name: 'idNumber', label: corp ? '注册号' : '证件号码' }, { name: 'contact', label: '联系方式' }, ...(corp ? [{ name: 'beneficialOwner', label: '实际控制人' }] : []), { name: 'noProxy', label: '我确认不存在未披露的代持', type: 'check' as const }]} body={(v) => ({ ...v, kind: corp ? 'corporate' : 'natural' })} /></div>}</section>
-    <section><h2>登录与钱包</h2><Facts items={[['用户名', username], ...wallets.map((w: any) => [w.active ? '当前钱包' : '未启用或已停用', <span className="mono">{w.address}</span>] as [string, any])]} />
+    <section><h2>登录与钱包</h2><Facts items={[['用户名', username], ...wallets.flatMap((w: any): [string, any][] => [[w.active ? '当前钱包' : '未启用或已停用', <span className="mono">{w.address}</span>],
+      ['股权数量', <>{int(w.balance)} 枚{w.active && w.available !== w.balance && <span className="mute">（可出售 {int(w.available)} 枚）</span>}</>]])]} />
       <p className="mute" style={{ margin: '12px 0' }}>钱包密钥由系统加密托管，每次签名都需要你的交易密码。</p>
       <div className="acts"><Secrets />{a?.status === 'approved' && <Act kind="ghost" label="申请更换钱包" title="申请更换钱包" url="/portal/wallet-requests" note="怀疑密钥泄露时使用。合规官发起后旧钱包立即停用、挂单撤销，治理多签批准后持股整体迁到新钱包。" fields={[{ name: 'reason', label: '更换原因', type: 'textarea' }]} done="申请已提交" />}</div>
       {requests.length > 0 && <><h2>更换记录</h2><Table empty="" head={['时间', '原因', '状态']} rows={requests.map((r: any) => [time(r.created_at), r.reason, ({ requested: '待合规官处理', proposed: '待治理多签批准', done: '已完成', rejected: '已驳回' } as any)[r.status]])} /></>}</section></div></>;

@@ -211,12 +211,20 @@ await test('质押:登记后不能挂单,解除后恢复', async () => {
   assert.equal(BigInt(b.available) - BigInt((await pos(h2)).available), 500n);
   const r = await comp.post('/admin/cases', { kind: 'release', pledgeId: c.caseId, amount: '500', evidenceHash: ev }); await govern({ kind: 'case', caseId: r.caseId }, comp); assert.equal((await pos(h2)).available, b.available);
 });
+await test('账户:钱包显示链上持股,挂单只减少可出售数量', async () => {
+  const wallet = async () => (await h2.get('/portal/account')).wallets.find((w: any) => w.active), p = await pos(h2), w = await wallet();
+  assert.equal(w.balance, p.balance); assert.equal(w.available, p.available);
+  const id = await sell(h2, '10', plainPrice((await market()).price.minPrice)), l = await wallet(); assert.equal(l.balance, w.balance); assert.equal(BigInt(w.available) - BigInt(l.available), 10n);
+  await h2.post(`/portal/orders/${id}/cancel`); assert.equal((await wallet()).available, w.available);
+});
 await test('换钱包:多签批准后迁移持股,人数不变,新钱包可交易', async () => {
   const b = await pos(h3), m = await market(); await h3.post('/portal/wallet-requests', { reason: '虚构原因' });
   const r = (await comp.get('/admin/cases')).requests[0], c = await comp.post('/admin/cases', { kind: 'replace', requestId: r.id, evidenceHash: await comp.doc('核实.txt', '虚构核实记录') });
   await refused(sell(h3, '10', plainPrice((await market()).price.minPrice)), /./);
+  const held = async (address: string) => (await h3.get('/portal/account')).wallets.find((w: any) => w.address === address).balance;
+  assert.equal(await held(r.oldWallet), b.balance); assert.equal(await held(r.newWallet), '0');
   await govern({ kind: 'case', caseId: c.caseId }, comp);
-  const a = await pos(h3); assert.equal(a.balance, b.balance); assert.equal(a.available, b.available); assert.equal((await market()).holderCount, m.holderCount);
+  const a = await pos(h3); assert.equal(a.balance, b.balance); assert.equal(a.available, b.available); assert.equal(await held(r.oldWallet), '0'); assert.equal(await held(r.newWallet), b.balance); assert.equal((await market()).holderCount, m.holderCount);
   assert.equal((await h3.get('/portal/account')).wallets.find((w: any) => w.active).address, r.newWallet); await h3.post(`/portal/orders/${await sell(h3, '10', plainPrice((await market()).price.minPrice))}/cancel`);
 });
 await test('特殊划转:合规官不能单独执行,多签后到账', async () => {
