@@ -8,7 +8,8 @@ if (process.env.E2E_DATABASE_URL) process.env.DATABASE_URL = process.env.E2E_DAT
 process.env.SEED_HOLDERS ??= '6';
 const { boot, buildApp } = await import('../server/main.ts');
 const { seed } = await import('../scripts/seed.ts');
-const { closeDb } = await import('../server/db.ts');
+const { closeDb, q } = await import('../server/db.ts');
+const { syncEvents } = await import('../server/indexer.ts');
 const { startKeeper } = await import('../server/keeper.ts');
 const { config } = await import('../server/config.ts');
 const { Client, Refused, until, PASSWORD } = await import('../scripts/client.ts');
@@ -109,9 +110,30 @@ await test('入金:须两人核对,金额不符、实名不符、流水重复都
   await h4.post('/portal/deposits', { amount: '1000', payer: '示例股东04', bankRef: 'E2E-1' });
   const dup = (await tr.get('/admin/cash')).deposits.find((x: any) => x.status === 'declared');
   await refused(tr.post(`/admin/deposits/${dup.id}/propose`, { amount: '1000', payer: '示例股东04', bankRef: 'e2e-1' }), 'DuplicateReference');
-  await tr.post(`/admin/deposits/${dup.id}/propose`, { amount: '1000', payer: '别人', bankRef: 'E2E-2' });
-  await refused(rv.post(`/admin/deposits/${dup.id}/confirm`, { amount: '1000', bankRef: 'E2E-2' }), 'PayerMismatch');
-  await rv.post(`/admin/deposits/${dup.id}/reject`, { reason: '付款人不符' });
+  await refused(tr.post(`/admin/deposits/${dup.id}/propose`, { amount: '1000', payer: '别人', bankRef: 'E2E-2' }), 'PayerMismatch');
+  await refused(tr.post('/admin/deposits', { amount: '1', payer: '别的公司', bankRef: 'E2E-3' }), 'PayerMismatch');
+  const same = (await tr.get('/admin/cash')).deposits.find((x: any) => x.id === dup.id); assert.equal(same.status, 'declared'); assert.equal(same.payer, '示例股东04');
+  await tr.post(`/admin/deposits/${dup.id}/drop`, { reason: '重复申报' });
+});
+await test('入金:驳回后同一流水号可以更正重录,只入账一次,旧记录不变', async () => {
+  const b = BigInt((await pos(h4)).cash.available), list = async () => (await tr.get('/admin/cash')).deposits, get = async (id: number) => (await list()).find((x: any) => x.id === id);
+  const declare = async () => { await h4.post('/portal/deposits', { amount: '200', payer: '示例股东04', bankRef: 'RE-1' }); return (await list())[0].id as number; };
+  const enter = (id: number, amount: string, bankRef = 'RE-1') => tr.post(`/admin/deposits/${id}/propose`, { amount, payer: '示例股东04', bankRef });
+  const reject = (id: number) => rv.post(`/admin/deposits/${id}/reject`, { reason: '金额填错' });
+  // 同一条记录更正后重录;流水号填错时,也能改成另一个
+  const one = await declare(); await enter(one, '2000'); await reject(one);
+  assert.equal((await get(one)).status, 'rejected'); assert.equal((await get(one)).note, '金额填错');
+  await refused(enter(one, '200', 'E2E-1'), 'DuplicateReference'); assert.equal((await get(one)).status, 'rejected'); assert.equal((await get(one)).note, '金额填错');
+  await enter(one, '200', 'RE-TYPO'); assert.equal((await get(one)).status, 'proposed'); assert.equal((await get(one)).note, null); await reject(one);
+  // 股东另外申报一次,也能用同一流水号;在途时旧记录不能再占用它
+  const two = await declare(); await enter(two, '2000'); await reject(two); await enter(one, '200'); await refused(enter(two, '200'), 'DuplicateReference');
+  await rv.post(`/admin/deposits/${one}/confirm`, { amount: '200', bankRef: 'RE-1' });
+  assert.equal((await get(one)).status, 'confirmed'); assert.equal((await get(two)).status, 'rejected');
+  await refused(enter(two, '200'), 'DuplicateReference'); await refused(enter(one, '200'), 'CLOSED');
+  await tr.post(`/admin/deposits/${two}/drop`, { reason: '已由另一笔入账' }); assert.equal((await get(two)).status, 'dropped');
+  assert.equal(BigInt((await pos(h4)).cash.available) - b, 20000n);
+  // 从头重放链上事件,结果不变
+  const now = (await list()).map((x: any) => [x.id, x.status]); await q("DELETE FROM meta WHERE k='indexed'"); await syncEvents(); assert.deepEqual((await list()).map((x: any) => [x.id, x.status]), now);
 });
 await test('出金:锁定、付款、核对后销毁;付款失败退回', async () => {
   const b = BigInt((await pos(h4)).cash.available), v = BigInt((await tr.get('/admin/cash')).vouchers);

@@ -45,7 +45,7 @@ export function adminRoutes(app: FastifyInstance) {
     const nav = (s: string) => navs.find((r) => r.status === s)?.n ?? 0, d = (s: string) => dep_.filter((r) => r.status === s).reduce((a, r) => a + r.n, 0);
     const pend = wds.filter((w) => w.status === 'pending');
     const all: [Role, number, string, string][] = [
-      ['compliance', inv[0].n, '份准入申请待审核', 'investors'], ['compliance', wr[0].n, '份换钱包申请待处理', 'cases'], ['treasurer', d('declared'), '笔入金待核对到账', 'cash'],
+      ['compliance', inv[0].n, '份准入申请待审核', 'investors'], ['compliance', wr[0].n, '份换钱包申请待处理', 'cases'], ['treasurer', d('declared'), '笔入金待核对到账', 'cash'], ['treasurer', d('rejected'), '笔入金被驳回，待重新录入或退回', 'cash'],
       ['treasury_reviewer', d('proposed'), '笔入金待复核', 'cash'], ['treasurer', pend.filter((w) => !w.paid).length, '笔出金待付款', 'cash'], ['treasury_reviewer', pend.filter((w) => w.paid).length, '笔出金待核对', 'cash'],
       ['auditor', nav('draft'), '份净值报告待审计机构签名', 'nav'], ['nav_submitter', nav('signed'), '份净值报告待提交上链', 'nav'], ['nav_reviewer', nav('submitted'), '份净值待复核', 'nav'],
       ['director', props.length, '份提案待你签署', 'governance'], ['treasurer', ds.filter((x) => x.status === 'finalized').length, '次分红待注资', 'dividends']];
@@ -177,9 +177,13 @@ export function adminRoutes(app: FastifyInstance) {
       read<bigint>('CashVoucher', 'lastReconciledAt'), events('CashVoucher', 'Reconciled'), read<Hex>('CashVoucher', 'companyAccount'), read<boolean>('CashVoucher', 'halted')]);
     const nm = new Map<string, string>([...ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`] as [string, string]), [company, '公司账户']]);
     const debts = (await Promise.all(ps.filter((p) => p.status === 'approved').map(async (p) => ({ account: p.investorId, name: nm.get(p.investorId), debt: await read<bigint>('CashVoucher', 'debtOf', [p.investorId]) })))).filter((d) => d.debt > 0n);
+    const real = new Map(ps.map((p) => [p.investorId, p.pii.name])), companyName = (await getMeta('company_name'))!;
     return { halted, vouchers, lastReconciledAt: Number(last), companyBalance: await read<bigint>('CashVoucher', 'availableOf', [company]), debts,
       reconciliations: recs.map((e) => ({ ts: e.ts, ...e.args })).reverse(),
+      // 出纳录入付款户名时，页面据此当场提示不符
+      ...(u.role === 'treasurer' ? { companyName } : {}),
       deposits: ds.map((d) => ({ id: d.id, name: nm.get(d.account) ?? d.account, payer: open(d.payer_enc),
+        ...(u.role === 'treasurer' ? { realName: d.investor_ref ? real.get(d.account) : companyName } : {}),
         // 复核人必须独立录入，所以不把出纳录入的金额和流水号发给他
         ...(u.role === 'treasury_reviewer' && d.status === 'proposed' ? { amount: null, bankRef: null } : { amount: d.amount, bankRef: open(d.bank_ref_enc) }),
         status: d.status, note: d.note, createdAt: d.created_at, treasurerId: d.treasurer_id })),
@@ -189,23 +193,37 @@ export function adminRoutes(app: FastifyInstance) {
     if (!d.investor_ref) return [(await getMeta('company_name'))!, (await getMeta('bank_salt'))!];
     const p = await byId(d.investor_ref); return [p.pii.name, p.salt];
   };
+  /** 合约在复核时才比对实名。这里先比一次，录入时就能发现，不用等复核人驳回 */
+  const checkPayer = (payer: string, name: string) => { if (normName(payer) !== normName(name)) fail(`付款户名「${payer}」与实名「${name}」不一致，没有录入。请核对银行流水；如果流水上确实是别人付款，不能入账，请退回`, 'PayerMismatch', 409); };
   post('/deposits', ['treasurer'], async (u, b) => { // 公司打入托管账户的款项（分红注资等）
+    const payer = str(b.payer, '付款户名');
+    checkPayer(payer, (await getMeta('company_name'))!);
     await q("INSERT INTO deposits(account,amount,payer_enc,bank_ref_enc,status,note,treasurer_id) VALUES ($1,$2,$3,$4,'declared',$5,$6)",
-      [await read<Hex>('CashVoucher', 'companyAccount'), cents(b.amount).toString(), seal(str(b.payer, '付款户名')), seal(str(b.bankRef, '银行流水号', 80)), COMPANY, u.id]);
+      [await read<Hex>('CashVoucher', 'companyAccount'), cents(b.amount).toString(), seal(payer), seal(str(b.bankRef, '银行流水号', 80)), COMPANY, u.id]);
   }, false);
   post('/deposits/:id/propose', ['treasurer'], async (u, b, a) => {
     const d = (await one('SELECT * FROM deposits WHERE id=$1', [intId(a.id)])) ?? fail('记录不存在', 'NOT_FOUND', 404);
-    if (d.status !== 'declared') fail('这笔入金已处理', 'CLOSED', 409);
+    // 被驳回的可以更正后重新录入，合约也允许重新提交被驳回的流水号
+    if (d.status !== 'declared' && d.status !== 'rejected') fail('这笔入金已处理', 'CLOSED', 409);
     // 以出纳在银行流水上看到的为准，而不是股东自报的
     const ref = str(b.bankRef, '银行流水号', 80), payer = str(b.payer, '付款户名'), amount = cents(b.amount), h = await bankRefHash(ref);
-    const [, salt] = await nameHashOf(d);
-    const dup = await one('SELECT id FROM deposits WHERE bank_ref=$1 AND id<>$2', [h, d.id]);
+    const [name, salt] = await nameHashOf(d);
+    checkPayer(payer, name);
+    const dup = await one("SELECT id FROM deposits WHERE bank_ref=$1 AND id<>$2 AND status<>'rejected'", [h, d.id]);
     if (dup) fail('这个银行流水号已经录入过', 'DuplicateReference', 409);
-    await q('UPDATE deposits SET bank_ref=$2, bank_ref_enc=$3, payer_enc=$4, amount=$5, treasurer_id=$6 WHERE id=$1', [d.id, h, seal(ref), seal(payer), amount.toString(), u.id]);
+    if (!(await one("UPDATE deposits SET status='declared', bank_ref=$2, bank_ref_enc=$3, payer_enc=$4, amount=$5, treasurer_id=$6, reviewer_id=NULL, note=CASE WHEN status='rejected' THEN NULL ELSE note END WHERE id=$1 AND status=$7 RETURNING id",
+      [d.id, h, seal(ref), seal(payer), amount.toString(), u.id, d.status]))) fail('这笔入金已处理', 'CLOSED', 409);
     try { return { tx: (await send(await signer(u), 'CashVoucher', 'proposeDeposit', [h, d.account, amount, saltedHash(salt, normName(payer))])).hash }; }
-    catch (e: any) { if (e.code !== 'TX_PENDING') await q("UPDATE deposits SET bank_ref=NULL WHERE id=$1 AND status='declared'", [d.id]); throw e; }
+    catch (e: any) {
+      // 没有上链：重新录入的恢复成驳回时的样子，首次录入的只释放流水号
+      if (e.code !== 'TX_PENDING') {
+        if (d.status === 'rejected') await q("UPDATE deposits SET status='rejected', bank_ref=$2, bank_ref_enc=$3, payer_enc=$4, amount=$5, treasurer_id=$6, reviewer_id=$7, note=$8 WHERE id=$1 AND status='declared'", [d.id, d.bank_ref, d.bank_ref_enc, d.payer_enc, d.amount, d.treasurer_id, d.reviewer_id, d.note]);
+        else await q("UPDATE deposits SET bank_ref=NULL WHERE id=$1 AND status='declared'", [d.id]);
+      }
+      throw e;
+    }
   });
-  post('/deposits/:id/drop', ['treasurer'], async (u, b, a) => { if (!(await one("UPDATE deposits SET status='dropped', note=$2, treasurer_id=$3 WHERE id=$1 AND status='declared' AND bank_ref IS NULL RETURNING id", [intId(a.id), str(b.reason, '原因', 200), u.id]))) fail('这笔入金已处理', 'CLOSED', 409); });
+  post('/deposits/:id/drop', ['treasurer'], async (u, b, a) => { if (!(await one("UPDATE deposits SET status='dropped', bank_ref=NULL, note=$2, treasurer_id=$3 WHERE id=$1 AND (status='rejected' OR (status='declared' AND bank_ref IS NULL)) RETURNING id", [intId(a.id), str(b.reason, '原因', 200), u.id]))) fail('这笔入金已处理', 'CLOSED', 409); });
   post('/deposits/:id/confirm', ['treasury_reviewer'], async (u, b, a) => {
     const d = (await one('SELECT * FROM deposits WHERE id=$1', [intId(a.id)])) ?? fail('记录不存在', 'NOT_FOUND', 404);
     if (d.status !== 'proposed') fail('这笔入金不在待复核状态', 'CLOSED', 409);
