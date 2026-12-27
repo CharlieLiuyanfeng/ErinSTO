@@ -55,8 +55,7 @@ function Market() {
       '#' + o.id, o.mine ? '我' : o.sellerNo, int(o.remaining), money(o.price), money(BigInt(o.remaining) * BigInt(o.price)),
       <>{st(ORDER, o.status)} {o.directed && <Tag>定向</Tag>} {o.allOrNone && <Tag>须全部成交</Tag>}</>, time(o.status === 'rofr' ? o.rofrEndsAt : o.expiresAt),
       <div className="acts">{o.mine ? <Cancel o={o} /> : o.status === 'open' ? p && (!o.directed || o.forMe) && <Buy o={o} cash={p.cash.available} off={!!why} />
-        : o.rofr && (o.rofr.responded ? <span className="mute">{o.rofr.subscribed === '0' ? '已放弃' : `已认购 ${int(o.rofr.subscribed)} 枚`}</span> : <Rofr o={o} />)}</div>])} />
-    {p && p.balance !== '0' && <section className="panel" style={{ marginTop: 32 }}><h2>出售股权</h2><p className="mute">可出售 {int(p.available)} 枚。挂单后股权仍在你名下，只是锁定，仍计分红。{m.rofr.enabled && `现有股东有 ${span(m.rofr.noticePeriod)}优先购买期。`}</p><div style={{ marginTop: 14 }}><Sell m={m} max={p.available} off={!!why || p.frozen} /></div></section>}</>;
+        : o.rofr && (o.rofr.responded ? <span className="mute">{o.rofr.subscribed === '0' ? '已放弃' : `已认购 ${int(o.rofr.subscribed)} 枚`}</span> : <Rofr o={o} />)}</div>])} /></>;
 }
 const Cancel = ({ o }: { o: any }) => <Act kind="ghost" label="撤单" title={`撤销挂单 #${o.id}`} url={`/portal/orders/${o.id}/cancel`} facts={[['未成交数量', int(o.remaining) + ' 枚']]} submit="确认撤单" done="已撤单，锁定的股权已释放" />;
 const Buy = ({ o, cash, off }: { o: any; cash: string; off: boolean }) => <Act label="买入" disabled={off} title={`买入挂单 #${o.id}`} url={`/portal/orders/${o.id}/buy`} submit="确认买入并交割"
@@ -71,8 +70,12 @@ const Sell = ({ m, max, off }: { m: any; max: string; off: boolean }) => <Act sm
   facts={(v) => { const c = toCents(v.price); return [['成交总额', c !== null && /^\d+$/.test(v.amount) ? money(BigInt(v.amount) * c) + ' 元' : '待填写'], ['区间检查', c === null || !m.price ? '待填写' : c >= BigInt(m.price.minPrice) && c <= BigInt(m.price.maxPrice) ? '在允许区间内' : '超出允许区间']]; }} />;
 
 function Mine() {
-  const d = useData('/portal/mine'); if (!d.data) return <Loading d={d} />;
-  return <><h1>我的挂单与成交</h1><h2>挂单</h2><Table empty="你还没有挂过单" head={['挂单', '#总量', '#剩余', '#单价（元）', '受让方', '状态', '截止', '']} rows={d.data.orders.map((o: any) => ['#' + o.id, int(o.amount), int(o.remaining), money(o.price), o.buyerNo ?? '公开', st(ORDER, o.status), time(o.expiresAt), ['open', 'rofr'].includes(o.status) ? <div className="acts"><Cancel o={o} /></div> : ''])} />
+  const d = useData('/portal/mine'), s = useData('/portal/summary'); if (!d.data || !s.data) return <Loading d={d.error ? d : s} />;
+  const { market: m, position: p } = s.data, why = blocked(m);
+  return <><h1>我的挂单与成交</h1>
+    {why && <div className="note">{why}。</div>}
+    {p && p.balance !== '0' && <section className="panel"><h2>出售股权</h2><p className="mute">可出售 {int(p.available)} 枚。挂单后股权仍在你名下，只是锁定，仍计分红。{m.rofr.enabled && `现有股东有 ${span(m.rofr.noticePeriod)}优先购买期。`}</p><div style={{ marginTop: 14 }}><Sell m={m} max={p.available} off={!!why || p.frozen} /></div></section>}
+    <h2>挂单</h2><Table empty="你还没有挂过单" head={['挂单', '#总量', '#剩余', '#单价（元）', '受让方', '状态', '截止', '']} rows={d.data.orders.map((o: any) => ['#' + o.id, int(o.amount), int(o.remaining), money(o.price), o.buyerNo ?? '公开', st(ORDER, o.status), time(o.expiresAt), ['open', 'rofr'].includes(o.status) ? <div className="acts"><Cancel o={o} /></div> : ''])} />
     <h2>成交</h2><Table empty="还没有成交" head={['时间', '方向', '对方', '#数量（枚）', '#单价（元）', '#总额（元）', '交易哈希']} rows={d.data.trades.map((t: any) => [time(t.ts), t.side === 'sell' ? '卖出' : '买入', t.other, int(t.amount), money(t.price), money(t.payment), <span className="mono" title={t.tx}>{short(t.tx)}</span>])} /></>;
 }
 
