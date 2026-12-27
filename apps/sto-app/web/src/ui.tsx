@@ -68,9 +68,10 @@ export function Toast() {
 }
 export const toast = (m: string) => say(m);
 
-export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password'; value?: string | boolean; hint?: string; options?: [string, string][]; optional?: boolean; /** 填完离开输入框后检查，返回要提示的问题 */ check?: (v: string) => string | false }
+export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password'; value?: any; hint?: string; options?: [string, string][]; optional?: boolean; /** 填完离开输入框后检查，返回要提示的问题 */ check?: (v: string) => string | false; /** 自定义输入控件 */ render?: (v: any, set: (v: any) => void) => ReactNode }
 export function Field({ f, v, set }: { f: FieldDef; v: any; set: (v: any) => void }) {
   const [left, setLeft] = useState(false), bad = left && v && f.check?.(v);
+  if (f.render) return <>{f.render(v, set)}</>;
   if (f.type === 'check') return <label className="check"><input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} /><span>{f.label}{f.hint && <small className="mute"> {f.hint}</small>}</span></label>;
   const p = { value: v ?? '', required: !f.optional, onChange: (e: any) => set(e.target.value), onBlur: () => setLeft(true), 'aria-invalid': bad ? true : undefined };
   return <label className="field"><span>{f.label}{f.optional ? '（可不填）' : ''}</span>

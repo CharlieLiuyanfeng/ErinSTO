@@ -60,7 +60,7 @@ export async function sign(proposalId: number, userId: number) {
     await q("UPDATE gov_proposals SET status='executed', tx_hash=$2, error=NULL, closed_at=now() WHERE id=$1", [proposalId, r.hash]);
     return { executed: true, signed: sigs.length, threshold: info.threshold, hash: r.hash };
   } catch (e) {
-    await q("UPDATE gov_proposals SET status='open', error=$2 WHERE id=$1", [proposalId, explain(e).message]);
+    await q("UPDATE gov_proposals SET status='open', error=$2 WHERE id=$1 AND status='executing'", [proposalId, explain(e).message]);
     throw e;
   }
 }

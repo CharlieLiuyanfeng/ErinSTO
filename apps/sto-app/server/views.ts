@@ -110,14 +110,16 @@ export async function distributions() {
 export async function cashLedger(account: Hex) {
   const names = ['Paid', 'DepositConfirmed', 'DepositReversed', 'WithdrawalRequested', 'WithdrawalClosed', 'FundsLocked', 'FundsReleased'];
   const evs = await events('CashVoucher', ...names);
+  // 公司行为的付款与事件在同一笔交易里,据此写明用途
+  const why = new Map((await events('CorporateActions', 'CapitalIncreased', 'SharesBoughtBack', 'CapitalReduced')).map((e) => [e.tx_hash, ({ CapitalIncreased: '增资认购款', SharesBoughtBack: '公司回购款', CapitalReduced: '减资退款' } as Record<string, string>)[e.name]]));
   const wd = new Map(evs.filter((e) => e.name === 'WithdrawalRequested').map((e) => [e.args.requestId, e.args]));
   const depo = new Map(evs.filter((e) => e.name === 'DepositConfirmed').map((e) => [e.args.bankRef, e.args]));
   const out: { ts: number; what: string; amount: string; tx: string }[] = [];
   const add = (e: Ev, what: string, amount: string) => out.push({ ts: e.ts, what, amount, tx: e.tx_hash });
   for (const e of evs) {
     const a = e.args;
-    if (e.name === 'Paid' && a.from === account) add(e, '付款', '-' + a.amount);
-    if (e.name === 'Paid' && a.to === account) add(e, '收款', a.amount);
+    if (e.name === 'Paid' && a.from === account) add(e, why.get(e.tx_hash) ?? '付款', '-' + a.amount);
+    if (e.name === 'Paid' && a.to === account) add(e, why.get(e.tx_hash) ?? '收款', a.amount);
     if (e.name === 'DepositConfirmed' && a.account === account) add(e, '入金到账', a.amount);
     if (e.name === 'DepositReversed' && depo.get(a.bankRef)?.account === account) add(e, '入金被银行撤销', '-' + a.burned);
     if (e.name === 'WithdrawalClosed' && Number(a.status) === 2 && wd.get(a.requestId)?.account === account) add(e, '出金完成', '-' + wd.get(a.requestId)!.amount);
