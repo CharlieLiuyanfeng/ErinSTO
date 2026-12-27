@@ -63,6 +63,9 @@ export async function trades(): Promise<Trade[]> {
   return fills.map((e) => ({ orderId: Number(e.args.orderId), ts: e.ts, seller: who(seller.get(e.args.orderId)), buyer: who(e.args.buyer), amount: e.args.amount, price: e.args.price, payment: e.args.payment, priceVersion: e.args.priceVersion, tx: e.tx_hash })).reverse();
 }
 
+/** 新报告的审计截止时间下限：合约不允许早于上一份已通过的报告（含公示期内的） */
+export const minCutoff = async (): Promise<number> => Number((await one("SELECT max(cutoff_at) AS at FROM nav_reports WHERE status='approved'"))?.at ?? 0);
+
 export async function navHistory() {
   const [vs, reports] = await Promise.all([events('NavOracle', 'PriceVersionCreated'),
     q('SELECT r.id,r.period,r.report_hash,r.cutoff_at,r.effective_at,r.nav_total,r.status,r.nav_id,r.auditor_sig IS NOT NULL AS signed,d.name AS file FROM nav_reports r JOIN documents d ON d.hash=r.report_hash ORDER BY r.id DESC')]);
