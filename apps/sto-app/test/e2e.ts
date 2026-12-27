@@ -85,6 +85,16 @@ await test('定向挂单:他人看不到也买不了', async () => {
   await refused(h3.post(`/portal/orders/${id}/buy`, { amount: '1', price: '10' }), 'NotDesignatedBuyer');
   await n1.post(`/portal/orders/${id}/buy`, { amount: '50', price: '10' });
 });
+await test('价格走势:公开成交与净值区间可见,定向转让不公开,不含买卖双方身份', async () => {
+  const before = await h3.get('/portal/prices'), id = await sell(h2, '20', '9.80');
+  await n1.post(`/portal/orders/${id}/buy`, { amount: '20', price: '9.80' });
+  const no = (await n1.get('/portal/summary')).person.memberNo, x = await sell(h2, '5', '9.70', { designated: no });
+  await n1.post(`/portal/orders/${x}/buy`, { amount: '5', price: '9.70' });
+  const after = await h3.get('/portal/prices'); assert.equal(after.trades.length, before.trades.length + 1);
+  const t = after.trades.at(-1); assert.deepEqual(Object.keys(t).sort(), ['amount', 'price', 'ts']); assert.equal(t.price, '980'); assert.equal(t.amount, '20');
+  const s = after.steps.at(-1), m = await market(); assert.equal(s.to, null); assert.equal(s.nav, m.price.navPerToken); assert.equal(s.min, m.price.minPrice); assert.equal(s.max, m.price.maxPrice);
+  await refused(comp.get('/portal/prices'), 'FORBIDDEN');
+});
 await test('入金:须两人核对,金额不符、实名不符、流水重复都不入账', async () => {
   const b = (await pos(h4)).cash.available;
   await h4.post('/portal/deposits', { amount: '1000', payer: '示例股东04', bankRef: 'E2E-1' });

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { keccak256 } from 'viem/utils';
+import { PriceChart } from './chart.tsx';
 import { Act, blocked, Facts, Figs, int, Loading, money, mount, nav6, pct, plain, PriceScale, Secrets, Shell, short, span, Table, Tag, time, toCents, useData } from './ui.tsx';
 
 const ORDER: Record<string, [string, string]> = { rofr: ['优先购买期', 'y'], open: ['开放中', 'k'], filled: ['已成交', ''], cancelled: ['已撤单', ''], expired: ['已到期', ''], expired_band: ['越界失效', 'r'] };
@@ -48,6 +49,7 @@ function Market() {
     {why && <div className="note">{why}。</div>}
     {full && <div className="note">股东名额已满 {m.maxHolders} 人。新股东只能一次买下某位股东的全部持股。</div>}
     <PriceScale m={m} ticks={orders.map((o: any) => ({ price: o.price, tip: `挂单 ${o.id},${money(o.price)} 元` }))} />
+    <PriceChart />
     <h2>当前挂单</h2>
     <Table empty="目前没有挂单" head={['挂单', '卖方', '#剩余（枚）', '#单价（元）', '#全部买下（元）', '状态', '截止', '']} rows={orders.map((o: any) => [
       '#' + o.id, o.mine ? '我' : o.sellerNo, int(o.remaining), money(o.price), money(BigInt(o.remaining) * BigInt(o.price)),
