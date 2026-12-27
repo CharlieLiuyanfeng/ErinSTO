@@ -241,6 +241,14 @@ await test('净值更新:双人复核,公示期暂停成交,生效后区间改�
 });
 await test('浮动区间:多签改为 5% 后按新区间校验', async () => { await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand'); });
 await test('暂停:合规官可暂停,恢复须多签', async () => { await comp.post('/admin/trading/pause', { reason: '演练' }); await refused(sell(h2, '1', plainPrice((await market()).price.minPrice)), /Paus/); await govern({ kind: 'resumeTrading' }); await h2.post(`/portal/orders/${await sell(h2, '1', plainPrice((await market()).price.minPrice))}/cancel`); });
+await test('资金保障:股东能看到凭证总量和最近对账,看不到公司余额和他人数据', async () => {
+  const cash = async () => (await h2.get('/portal/cash')).reserve, v = (await rec.get('/admin/cash')).vouchers;
+  const r0 = await cash(); assert.equal(r0.vouchers, v); assert.deepEqual(Object.keys(r0).sort(), ['last', 'vouchers']); assert.equal(r0.last, null);
+  await rec.post('/admin/reconcile', { custodyBalance: plainPrice(String(BigInt(v) + 1n)), statementHash: await rec.doc('对账单.txt', '虚构') }); await syncEvents();
+  const r1 = await cash(); assert.deepEqual(Object.keys(r1.last).sort(), ['custodyBalance', 'ts', 'voucherSupply']); assert.equal(r1.last.custodyBalance, String(BigInt(v) + 1n)); assert.equal(r1.last.voucherSupply, v); assert.ok(r1.last.ts > 0);
+  await refused((await as('new02')).get('/portal/cash'), 'NOT_APPROVED');
+  await refused(rec.get('/portal/cash'), 'FORBIDDEN');
+});
 await test('对账:凭证多于托管余额时自动暂停,多签恢复', async () => {
   const v = BigInt((await rec.get('/admin/cash')).vouchers), st = await rec.doc('对账单.txt', '虚构'), y = (c: bigint) => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
   await rec.post('/admin/reconcile', { custodyBalance: y(v), statementHash: st }); assert.equal((await market()).halted, false);
