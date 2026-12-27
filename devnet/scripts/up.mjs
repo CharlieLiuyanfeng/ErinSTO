@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { RPC_URLS, ROOT, connect, sleep } from "../lib/env.mjs";
+import { CHAIN_NAME, RPC_URLS, ROOT, connect, sleep } from "../lib/env.mjs";
 
 try {
   execFileSync("docker", ["info"], { stdio: "ignore" });
@@ -21,7 +21,7 @@ while (Date.now() < deadline) {
   heights = await Promise.all(nodes.map((p) => p.send("eth_blockNumber", []).then(Number, () => null)));
   heights.forEach((h, i) => { if (h !== null) first[i] ??= h; });
   if (heights.every((h, i) => h !== null && h > first[i])) {
-    console.log(`4 个节点都在出块,当前高度 ${Math.max(...heights)}`);
+    console.log(`${CHAIN_NAME}:4 个节点都在出块,当前高度 ${Math.max(...heights)}`);
     process.exit(0);
   }
   await sleep(1000);

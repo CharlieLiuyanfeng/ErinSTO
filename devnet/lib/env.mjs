@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export const CHAIN_NAME = "HECHAIN"; // 只用于显示
 export const CHAIN_ID = 20260;
 export const RPC_URLS = [8545, 8546, 8547, 8548].map((p) => `http://127.0.0.1:${p}`);
 export const RPC_URL = process.env.RPC_URL ?? RPC_URLS[0];
