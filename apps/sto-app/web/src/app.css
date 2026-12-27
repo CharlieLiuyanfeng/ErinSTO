@@ -53,4 +53,10 @@ dialog::backdrop{background:rgba(16,20,24,.5)}dialog form{padding:24px}dialog h2
 .err{background:var(--bad);color:#fff;padding:10px 14px;border-radius:4px;margin:14px 0 0}
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 20px;border-radius:4px;z-index:9;max-width:90vw}
 .login{max-width:420px;margin:8vh auto;padding:0 16px}.login .b{width:100%;margin-top:8px}.link{background:none;border:0;padding:0;text-decoration:underline;cursor:pointer}
-@media(max-width:640px){.lab b{font-size:15px}.b{white-space:normal}}
+.chart-head{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;margin:36px 0 10px}.chart-head h2{margin:0}
+.seg{display:flex;border:1px solid var(--edge);border-radius:4px;overflow:hidden}.seg button{min-height:36px;padding:3px 14px;border:0;background:none;font-size:14px;cursor:pointer}.seg button+button{border-left:1px solid var(--edge)}.seg button[aria-pressed=true]{background:var(--ink);color:#fff;font-weight:700}.seg button:focus-visible{outline-offset:-3px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:14px;color:var(--mute)}.legend span{display:inline-flex;align-items:center;gap:8px}
+.plot{position:relative;margin-top:6px}.plot svg{display:block;width:100%;touch-action:pan-y}.plot text{font-size:13px;fill:var(--mute)}.plot text.v{fill:var(--ink);font-weight:700}
+.tip{position:absolute;top:8px;pointer-events:none;background:#fff;border:1px solid var(--edge);border-radius:4px;padding:8px 12px;font-size:13px;line-height:1.6;color:var(--mute);white-space:nowrap}.tip b{color:var(--ink);font-size:15px}
+details{margin-top:8px}summary{cursor:pointer;font-size:14px;color:var(--mute);padding:6px 0}
+@media(max-width:640px){.chart-figs .figs{grid-template-columns:1fr 1fr;gap:12px 16px}.chart-figs .figs b{font-size:19px}.lab b{font-size:15px}.b{white-space:normal}}

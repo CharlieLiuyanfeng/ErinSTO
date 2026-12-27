@@ -74,6 +74,26 @@ export async function navHistory() {
   };
 }
 
+export interface PriceStep { from: number; to: number | null; nav: bigint; min: bigint; max: bigint }
+const steps = new Map<string, Omit<PriceStep, 'to'> & { expiresAt: number }>(); // 已写入链上的价格版本不再变化
+/** 走势图数据：公开挂单的成交，以及每个价格版本的起止时间和区间。定向转让只有当事人能看到挂单，成交价也不在这里公开 */
+export async function priceHistory() {
+  const [fills, created, vs, now] = await Promise.all([events('ShareExchange', 'OrderFilled'), events('ShareExchange', 'OrderCreated'), events('NavOracle', 'PriceVersionCreated'), nowOnChain()]);
+  const open = new Set(created.filter((e) => e.args.designatedBuyer === ZERO32).map((e) => e.args.orderId));
+  const all = await Promise.all(vs.filter((e) => e.args.navId !== '0' && e.args.navPerToken !== '0').map(async (e) => {
+    const k = dep.contracts.NavOracle + ':' + e.args.version, hit = steps.get(k); if (hit) return hit;
+    const v = await read('NavOracle', 'getVersion', [BigInt(e.args.version)]);
+    const x = { from: Number(v.startedAt), nav: v.navPerToken as bigint, min: v.minPrice as bigint, max: v.maxPrice as bigint, expiresAt: Number(v.expiresAt) };
+    steps.set(k, x); return x;
+  }));
+  return {
+    now,
+    trades: fills.filter((e) => open.has(e.args.orderId)).map((e) => ({ ts: e.ts, price: e.args.price as string, amount: e.args.amount as string })),
+    // to 为空表示仍然有效；过期后到下一版本之间没有参考净值
+    steps: all.map(({ expiresAt, ...x }, i): PriceStep => { const end = Math.min(expiresAt, all[i + 1]?.from ?? Infinity); return { ...x, to: end > now ? null : end }; }),
+  };
+}
+
 const DIST = ['none', 'approved', 'finalized', 'open', 'cancelled'];
 export async function distributions() {
   if (!has('DividendDistributor')) return [];

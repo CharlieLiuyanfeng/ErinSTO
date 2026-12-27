@@ -5,7 +5,7 @@ import { read, send, signerOf } from './chain.ts';
 import { audit, one, q } from './db.ts';
 import { open, randomHex32, saltedHash, seal } from './crypto.ts';
 import { fail } from './errors.ts';
-import { cashLedger, distributions, market, navHistory, orders, people, personOfUser, trades, withdrawals, ZERO32, type Person } from './views.ts';
+import { cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, trades, withdrawals, ZERO32, type Person } from './views.ts';
 
 /** 正整数（股数） */
 export const qty = (v: unknown, label = '数量'): bigint => {
@@ -81,6 +81,8 @@ export function portalRoutes(app: FastifyInstance) {
       return { ...o, seller: undefined, sellerId: undefined, sellerNo: no.get(o.sellerId) ?? '', mine: o.sellerId === mine, directed: o.designatedBuyer !== ZERO32, designatedBuyer: undefined, forMe: o.designatedBuyer === mine && mine !== ZERO32, rofr };
     })) };
   });
+
+  get('/prices', () => priceHistory());
 
   get('/mine', async (u) => {
     const p = await member(u);
