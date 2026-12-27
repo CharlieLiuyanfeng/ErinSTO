@@ -6,6 +6,7 @@ import { ROOT, loadDeployment, type ContractName, type Deployment } from './conf
 import { AppError, contractErrors, fail } from './errors.ts';
 import { one, q } from './db.ts';
 import { open } from './crypto.ts';
+import { CHAIN_NAME } from '../shared/chain-name.ts';
 
 const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'abi/abis.json'), 'utf8')) as Record<string, Abi>;
 const INTERNAL: ContractName[] = ['IdentityRegistry', 'ShareToken', 'NavOracle', 'ShareExchange', 'CashVoucher', 'DividendDistributor', 'CaseController', 'CorporateActions'];
@@ -24,7 +25,7 @@ const abis = {} as Record<ContractName, Abi>;
 
 export async function connect(): Promise<void> {
   dep = loadDeployment();
-  chain = defineChain({ id: dep.chainId, name: 'STO', nativeCurrency: { name: 'none', symbol: 'NONE', decimals: 18 }, rpcUrls: { default: { http: [dep.rpcUrl] } } });
+  chain = defineChain({ id: dep.chainId, name: CHAIN_NAME, nativeCurrency: { name: 'none', symbol: 'NONE', decimals: 18 }, rpcUrls: { default: { http: [dep.rpcUrl] } } });
   pub = createPublicClient({ chain, transport: http(dep.rpcUrl, { batch: true }), pollingInterval: 300, cacheTime: 0 }) as PublicClient;
   const id = await pub.getChainId();
   if (id !== dep.chainId) throw new Error(`链 ID 不符：部署文件是 ${dep.chainId}，节点返回 ${id}`);

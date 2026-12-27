@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { CHAIN_NAME } from '../../shared/chain-name.ts';
 import './app.css';
 
 // ---------- 请求 ----------
@@ -152,7 +153,7 @@ export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; 
   if (me === undefined) return <main className="pad"><p className="empty">正在读取</p></main>;
   if (!me) return <><Login side={side} title={title} done={setMe} /><Toast /></>;
   const ts = tabs(me), cur = ts.some(([k]) => k === page) ? page : ts[0][0];
-  return <><header className={'head ' + (side === 'admin' ? 'dark' : '')}><div className="pad"><div className="hrow"><div className="brand"><b>{title}</b><span>本地测试环境，数据均为虚构</span></div>
+  return <><header className={'head ' + (side === 'admin' ? 'dark' : '')}><div className="pad"><div className="hrow"><div className="brand"><b>{title}</b><span>{CHAIN_NAME} 链 · 本地测试环境，数据均为虚构</span></div>
     <div className="who">{me.displayName}<button className="link" onClick={() => postJson('/logout', {}).finally(() => setMe(null))}>退出</button></div></div>
     <nav className="tabs" aria-label="页面">{ts.map(([k, t]) => <button key={k} className="tab" aria-current={k === cur ? 'page' : undefined} onClick={() => go(k)}>{t}</button>)}</nav></div></header>
     <main className="pad">{pages(cur, me, go)}</main><Toast /></>;
@@ -164,7 +165,7 @@ function Login({ side, title, done }: { side: string; title: string; done: (u: a
     try { if (reg) await postJson('/register', v); await postJson('/login', { username: v.username, password: v.password, side }); done(await getJson('/me')); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   const F = (f: FieldDef) => <Field f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />;
-  return <form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{reg ? '注册后填写准入申请，由合规官审核。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p>
+  return <form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{reg ? '注册后填写准入申请，由合规官审核。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p><p className="mute">运行在 {CHAIN_NAME} 链上 · 本地测试环境</p>
     {F({ name: 'username', label: '用户名' })}{F({ name: 'password', label: '登录密码', type: 'password', hint: reg ? '至少 8 位' : undefined })}
     {reg && F({ name: 'pin', label: '交易密码', type: 'password', hint: '6 位数字，每次签名时使用' })}
     {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy}>{reg ? '注册并登录' : '登录'}</button>

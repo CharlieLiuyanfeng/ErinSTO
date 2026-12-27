@@ -1,5 +1,6 @@
-import { RPC_URLS, connect } from "../lib/env.mjs";
+import { CHAIN_ID, CHAIN_NAME, RPC_URLS, connect } from "../lib/env.mjs";
 
+console.log(`${CHAIN_NAME}(chainId ${CHAIN_ID})`);
 for (const [i, url] of RPC_URLS.entries()) {
   const p = connect(url);
   try {

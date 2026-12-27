@@ -14,6 +14,7 @@ import { adminRoutes } from './routes-admin.ts';
 import { startKeeper } from './keeper.ts';
 import { AppError } from './errors.ts';
 import { randomHex32 } from './crypto.ts';
+import { CHAIN_NAME } from '../shared/chain-name.ts';
 
 export async function boot() {
   await openDb();
@@ -46,7 +47,7 @@ export async function buildApp() {
     if (!d || (req.user.role === 'shareholder' && !d.public)) throw new AppError('文件不存在', 'NOT_FOUND', 404);
     return reply.type('application/octet-stream').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`).send(Buffer.from(d.content));
   });
-  app.get('/api/health', async () => ({ ok: true, block: (await pub.getBlockNumber()).toString(), chainId: dep.chainId }));
+  app.get('/api/health', async () => ({ ok: true, block: (await pub.getBlockNumber()).toString(), chainId: dep.chainId, chainName: CHAIN_NAME }));
   const dist = path.join(ROOT, 'dist');
   if (fs.existsSync(dist)) {
     await app.register(fstatic, { root: dist });

@@ -9,7 +9,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .head{border-bottom:1px solid var(--line)}
 .head.dark{background:var(--ink);color:#fff;border-color:var(--ink)}
 .hrow{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;padding-block:14px 8px}
-.brand b{font-size:19px;margin-right:12px}.brand span,.who{font-size:14px;color:var(--mute)}.dark .brand span,.dark .who{color:#b6bfc8}
+.brand b{font-size:19px;margin-right:12px}.brand span{display:inline-block}.brand span,.who{font-size:14px;color:var(--mute)}.dark .brand span,.dark .who{color:#b6bfc8}
 .who button{margin-left:12px}
 .tabs{display:flex;overflow-x:auto;gap:4px}
 .tab{flex:none;min-height:46px;padding:8px 14px;border:0;border-bottom:4px solid transparent;background:none;cursor:pointer;color:inherit}
