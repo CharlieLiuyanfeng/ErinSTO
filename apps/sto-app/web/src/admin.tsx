@@ -33,7 +33,7 @@ function Investors({ me }: { me: any }) {
   const wait = d.data.filter((r) => r.status === 'pending'), rest = d.data.filter((r) => r.status !== 'pending');
   return <><h1>准入与股东档案</h1><p className="lead">通过准入不占股东名额，首次持有股权时才占用。</p>
     <h2>待审核</h2><Table empty="没有待审核的申请" head={['提交时间', '名称', '类型', ...(comp ? ['证件号码', '联系方式', '实际控制人'] : []), '']} rows={wait.map((r) => [time(r.createdAt), r.name, r.kind === 'corporate' ? '法人' : '自然人', ...(comp ? [r.idNumber, r.contact, r.beneficialOwner ?? '无'] : []),
-      comp ? <div className="acts"><Act label="通过" title={`通过 ${r.name} 的申请`} url={`/admin/investors/${r.id}/approve`} fields={[kyc]} body={kb} submit="通过并登记上链" done={(x) => `已准入，股东编号 ${x.memberNo}`} /><Act kind="ghost" label="拒绝" title={`拒绝 ${r.name} 的申请`} url={`/admin/investors/${r.id}/reject`} pin={false} fields={[{ name: 'reason', label: '拒绝原因', hint: '申请人会看到' }]} done="已拒绝" /></div> : ''])} />
+      comp ? <div className="acts"><Act label="通过" title={`通过 ${r.name} 的申请`} url={`/admin/investors/${r.id}/approve`} fields={[kyc]} body={kb} submit="通过并登记上链" done={(x) => `已准入，股东编号 ${x.memberNo}`} /><Act kind="ghost" label="拒绝" title={`拒绝 ${r.name} 的申请`} url={`/admin/investors/${r.id}/reject`} fields={[{ name: 'reason', label: '拒绝原因', hint: '申请人会看到' }]} done="已拒绝" /></div> : ''])} />
     <h2>档案</h2><Table empty="还没有股东档案" head={['股东编号', '名称', '类型', '状态', 'KYC 到期', '#持股（枚）', '#钱包', '']} rows={rest.map((r) => [r.memberNo || '无', r.name, r.kind === 'corporate' ? '法人' : '自然人', <>{r.chainStatus && r.chainStatus !== 1 ? <Tag c="r">{CHAIN[r.chainStatus]}</Tag> : st(INV, r.status)} {r.frozen && <Tag c="r">已冻结</Tag>}</>, r.kycExpiry ? time(r.kycExpiry).slice(0, 10) : '未设置', int(r.balance), r.wallets.length,
       comp && r.status === 'approved' ? <div className="acts"><Act kind="ghost" label="更新 KYC" title={`更新 ${r.name} 的 KYC`} url={`/admin/investors/${r.id}/kyc`} fields={[kyc]} body={kb} done="已更新" />
         <Act kind="ghost" label="改资格" title={`修改 ${r.name} 的资格`} url={`/admin/investors/${r.id}/status`} note="改变资格不影响名额、持股和分红权益。" fields={[{ name: 'status', label: '资格', type: 'select', value: String(r.chainStatus || 1), options: [['1', '正常'], ['2', '暂停资格（不能买卖）'], ['3', '遗产账户（不能买卖）'], ['4', '移出白名单（只能卖出）']] }]} done="已修改" /></div> : ''])} /></>;
@@ -51,19 +51,34 @@ function Register() {
     <Table empty="没有符合条件的持有人" head={['股东编号', '名称', '#持股（枚）', '#比例', ...(ts ? [] : ['#挂单锁定', '#质押', '#冻结', '状态'])]} rows={list.map((r: any) => [r.memberNo, r.name, int(r.balance), pct(r.balance, supply), ...(ts ? [] : [int(r.locked), int(r.pledged), int(r.frozen), r.isFrozen ? <Tag c="r">已冻结</Tag> : <Tag>正常</Tag>])])} /></>;
 }
 
+const DAY = 86400, ymd = (t: number) => new Date(t * 1000).toISOString().slice(0, 10).replaceAll('-', '/');
+/** 报告下一步等谁操作；stale 表示截止日太早，不能再提交 */
+function navNext(r: any, now: number, stale: boolean): [role: string, who: string, what: string] | null {
+  if (stale) return ['nav_submitter', '净值提交人', '作废后重新录入'];
+  if (r.status === 'draft') return ['auditor', '审计机构', '签名'];
+  if (r.status === 'signed') return ['nav_submitter', '净值提交人', '提交上链'];
+  if (r.status === 'submitted') return ['nav_reviewer', '净值复核人', '复核'];
+  return r.status === 'approved' && r.effective_at > now ? ['', '', '公示期结束后自动生效'] : null;
+}
+
 function Nav({ me }: { me: any }) {
   const d = useData('/admin/nav'); if (!d.data) return <Loading d={d} />;
-  const { market: m, reports, versions } = d.data;
+  const { market: m, reports, versions, minCutoff } = d.data;
+  // 所选日期按 UTC 零点计为截止时间，下面算出可选的第一天和最后一天
+  const first = Math.ceil(minCutoff / DAY) * DAY, last = Math.floor(m.now / DAY) * DAY;
+  const cutoffHint = !minCutoff ? undefined : `上一份报告截止到 ${time(minCutoff)}，` + (first > last ? `${ymd(first)} 起才能录入新报告` : `请选 ${ymd(first)} 或之后的日期`);
+  const cutoffCheck = (v: string) => toTs(v) < minCutoff ? `截止日太早，最早可选 ${ymd(first)}` : toTs(v) > m.now && `截止日太晚，最晚可选 ${ymd(last)}`;
+  const isStale = (r: any) => ['draft', 'signed'].includes(r.status) && r.cutoff_at < minCutoff;
   return <><h1>净值更新</h1><p className="lead">录入、审计机构签名、提交、复核由不同的人完成。复核通过后公示 {span(m.timing.notice)}，期间暂停成交。</p>
     {m.navState !== 1 && <div className="note">{NAV_STATE[m.navState]}。</div>}<PriceScale m={m} />
-    {me.role === 'nav_submitter' && <Act small={false} label="录入净值报告" title="录入净值报告" url="/admin/nav" pin={false} done="已录入，等待审计机构签名" fields={[{ name: 'period', label: '审计期间', hint: '例如 2026 年第四季度' }, { name: 'cutoffAt', label: '审计截止日', type: 'date' }, { name: 'navTotal', label: '净资产总额（元）', type: 'number' }, { name: 'reportHash', label: '审计报告', type: 'file' }]}
+    {me.role === 'nav_submitter' && <Act small={false} label="录入净值报告" title="录入净值报告" url="/admin/nav" pin={false} done="已录入，等待审计机构签名" fields={[{ name: 'period', label: '审计期间', hint: '例如 2026 年第四季度' }, { name: 'cutoffAt', label: '审计截止日', type: 'date', hint: cutoffHint, check: cutoffCheck }, { name: 'navTotal', label: '净资产总额（元）', type: 'number' }, { name: 'reportHash', label: '审计报告', type: 'file' }]}
       facts={(v) => { const c = toCents(v.navTotal), s = BigInt(m.supply); return [['每枚净值约', c && s ? nav6((c * 10000n) / s) + ' 元' : '待填写']]; }} body={(v) => ({ ...v, cutoffAt: toTs(v.cutoffAt) })} />}
-    <h2>报告</h2><Table empty="还没有净值报告" head={['审计期间', '截止日', '#净资产（元）', '生效时间', '报告', '状态', '']} rows={reports.map((r: any) => [r.period, time(r.cutoff_at).slice(0, 10), r.nav_total === null ? '请独立录入' : money(r.nav_total), time(r.effective_at), <Hash h={r.report_hash} />, st(NAVST, r.status), <div className="acts">
-      {r.status === 'draft' && me.role === 'auditor' && <Act label="签名" title="以审计机构身份签名" url={`/admin/nav/${r.id}/sign`} note="请先下载报告核对。签名覆盖报告哈希、截止日、生效时间和净资产总额。" facts={[['审计期间', r.period], ['净资产总额', money(r.nav_total) + ' 元'], ['报告哈希', <span className="mono">{r.report_hash}</span>]]} done="已签名" />}
-      {r.status === 'signed' && me.role === 'nav_submitter' && <Act label="提交上链" title="提交净值" url={`/admin/nav/${r.id}/submit`} facts={[['净资产总额', money(r.nav_total) + ' 元']]} done="已提交，等待复核" />}
-      {['draft', 'signed'].includes(r.status) && me.role === 'nav_submitter' && <Act kind="ghost" label="作废" title="作废这份草稿" url={`/admin/nav/${r.id}/drop`} pin={false} done="已作废" />}
+    <h2>报告</h2><Table empty="还没有净值报告" head={['审计期间', '截止日', '#净资产（元）', '生效时间', '报告', '状态', '等待谁操作', '']} rows={reports.map((r: any) => { const next = navNext(r, m.now, isStale(r)); return [r.period, time(r.cutoff_at).slice(0, 10), r.nav_total === null ? '请独立录入' : money(r.nav_total), time(r.effective_at), <Hash h={r.report_hash} />, st(NAVST, r.status), !next ? '无' : <>{next[0] === me.role ? <b>等你{next[2]}</b> : next[1] + next[2]}{isStale(r) && <><br /><small className="mute">截止日早于上一份报告</small></>}</>, <div className="acts">
+      {r.status === 'draft' && !isStale(r) && me.role === 'auditor' && <Act label="签名" title="以审计机构身份签名" url={`/admin/nav/${r.id}/sign`} note="请先下载报告核对。签名覆盖报告哈希、截止日、生效时间和净资产总额。" facts={[['审计期间', r.period], ['净资产总额', money(r.nav_total) + ' 元'], ['报告哈希', <span className="mono">{r.report_hash}</span>]]} done="已签名" />}
+      {r.status === 'signed' && !isStale(r) && me.role === 'nav_submitter' && <Act label="提交上链" title="提交净值" url={`/admin/nav/${r.id}/submit`} facts={[['净资产总额', money(r.nav_total) + ' 元']]} done="已提交，等待复核" />}
+      {['draft', 'signed'].includes(r.status) && me.role === 'nav_submitter' && <Act kind="ghost" label="作废" title="作废这份草稿" url={`/admin/nav/${r.id}/drop`} done="已作废" />}
       {r.status === 'submitted' && me.role === 'nav_reviewer' && <><Act label="复核通过" title="复核净值" url={`/admin/nav/${r.id}/review`} note="请对照审计报告，独立录入净资产总额。" fields={[{ name: 'navTotal', label: '报告上的净资产总额（元）', type: 'number' }]} body={(v) => ({ ...v, approve: true })} done="复核通过，进入公示期" /><Act kind="ghost" label="驳回" title="驳回净值" url={`/admin/nav/${r.id}/review`} body={() => ({ approve: false })} done="已驳回" /></>}
-      {r.status === 'approved' && me.role === 'nav_reviewer' && r.effective_at > m.now && <Act kind="ghost" label="撤回" title="在公示期内撤回" url={`/admin/nav/${r.id}/review`} body={() => ({ approve: false })} done="已撤回" />}</div>])} />
+      {r.status === 'approved' && me.role === 'nav_reviewer' && r.effective_at > m.now && <Act kind="ghost" label="撤回" title="在公示期内撤回" url={`/admin/nav/${r.id}/review`} body={() => ({ approve: false })} done="已撤回" />}</div>]; })} />
     <h2>价格版本</h2><Table empty="首个净值尚未生效" head={['#版本', '生效时间', '#每枚净值', '#最低价', '#最高价']} rows={versions.map((v: any) => [v.version, time(v.ts), nav6(v.navPerToken), money(v.minPrice), money(v.maxPrice)])} /></>;
 }
 
@@ -104,8 +119,8 @@ function Cash({ me }: { me: any }) {
       {me.role === 'reconciler' && <Act small={false} label="提交对账" title="提交对账结果" url="/admin/reconcile" note="凭证总量大于托管余额时，系统会自动暂停结算。" facts={[['凭证总量', money(x.vouchers) + ' 元']]} fields={[{ name: 'custodyBalance', label: '托管账户余额（元）', type: 'number' }, { name: 'statementHash', label: '银行对账单', type: 'file' }]} done="对账结果已上链" />}
       {me.role === 'director' && <Act small={false} label="提议公司出金" title="提议公司出金" url="/admin/proposals" note="把公司账户里的钱（例如增资认购款）转回公司自己的银行账户。多签执行后，由出纳付款、复核人核对。" fields={[{ ...amt, hint: `公司账户余额 ${money(x.companyBalance)} 元` }, { name: 'purpose', label: '用途' }]} body={(v) => ({ ...v, kind: 'companyWithdraw' })} done={proposed} />}</div>
     <h2>入金</h2><Table empty="没有入金记录" head={['时间', '账户', '#金额（元）', '付款户名', '银行流水号', '状态', '']} rows={x.deposits.map((r: any) => [time(r.createdAt), r.name, r.amount === null ? '请独立录入' : money(r.amount), r.payer, r.bankRef ?? '请独立录入', st(DEP, r.status), <div className="acts">
-      {tr && r.status === 'declared' && <><Act label="确认到账" title={`确认 ${r.name} 的入金到账`} url={`/admin/deposits/${r.id}/propose`} note="以银行流水为准填写，不要照抄申报内容。" fields={entry(r, '申报')} done="已录入，等待第二人复核" /><Act kind="ghost" label="退回" title="退回这笔申报" url={`/admin/deposits/${r.id}/drop`} pin={false} fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已退回" /></>}
-      {tr && r.status === 'rejected' && <><Act label="重新录入" title={`重新录入 ${r.name} 的入金`} url={`/admin/deposits/${r.id}/propose`} note={`驳回原因：${r.note ?? '未填写'}。请对照银行流水更正，流水号可以和上次相同。`} fields={entry(r, '上次录入')} done="已重新录入，等待第二人复核" /><Act kind="ghost" label="退回" title="退回这笔申报" url={`/admin/deposits/${r.id}/drop`} pin={false} note="退回后不能再重新录入，需要重新申报。" fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已退回" /></>}
+      {tr && r.status === 'declared' && <><Act label="确认到账" title={`确认 ${r.name} 的入金到账`} url={`/admin/deposits/${r.id}/propose`} note="以银行流水为准填写，不要照抄申报内容。" fields={entry(r, '申报')} done="已录入，等待第二人复核" /><Act kind="ghost" label="退回" title="退回这笔申报" url={`/admin/deposits/${r.id}/drop`} fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已退回" /></>}
+      {tr && r.status === 'rejected' && <><Act label="重新录入" title={`重新录入 ${r.name} 的入金`} url={`/admin/deposits/${r.id}/propose`} note={`驳回原因：${r.note ?? '未填写'}。请对照银行流水更正，流水号可以和上次相同。`} fields={entry(r, '上次录入')} done="已重新录入，等待第二人复核" /><Act kind="ghost" label="退回" title="退回这笔申报" url={`/admin/deposits/${r.id}/drop`} note="退回后不能再重新录入，需要重新申报。" fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已退回" /></>}
       {rv && r.status === 'proposed' && <><Act label="复核入账" title={`复核 ${r.name} 的入金`} url={`/admin/deposits/${r.id}/confirm`} note="请打开银行流水，独立录入金额和流水号。与出纳录入的不一致时不会入账。" fields={[amt, ref]} done="已入账" /><Act kind="ghost" label="驳回" title="驳回这笔入金" url={`/admin/deposits/${r.id}/reject`} fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已驳回" /></>}
       {me.role === 'director' && r.status === 'confirmed' && <Act kind="ghost" label="提议撤销" title="撤销已入账的入金" url="/admin/proposals" note="仅在银行退票或撤销付款时使用。已用掉的部分会记为欠款，并停用该账户。" body={() => ({ kind: 'reverseDeposit', id: r.id })} done={proposed} />}</div>])} />
     <h2>出金</h2><Table empty="没有出金申请" head={['时间', '股东', '#金额（元）', '状态', '']} rows={x.withdrawals.map((w: any) => [time(w.ts), w.name, money(w.amount), w.status === 'pending' ? <Tag c="y">{w.paid ? '已付款，待核对' : '待付款'}</Tag> : w.status === 'completed' ? <Tag c="k">已完成</Tag> : <Tag c="r">付款失败</Tag>, <div className="acts">
@@ -152,7 +167,7 @@ function Governance({ me }: { me: any }) {
   const PS: Record<string, M> = { open: ['签署中', 'y'], executing: ['执行中', 'y'], executed: ['已执行', 'k'], cancelled: ['已撤回', ''] };
   const cols = (p: any) => [`#${p.id}`, <><b>{p.title}</b>{p.detail?.lines?.length > 0 && <details><summary>逐人明细</summary>{p.detail.lines.map((l: string) => <div key={l} className="mute">{l}</div>)}</details>}{p.stale && <p className="mute">另一份提案先执行了，原签名作废，请重新签署。</p>}{p.error && <p className="mute">上次执行失败：{p.error}</p>}</>, p.by, p.evidenceHash ? <Hash h={p.evidenceHash} /> : '无', p.signed.length ? p.signed.join('、') : '还没有', st(PS, p.status)];
   return <><h1>{live.length ? `${live.length} 份提案等待签署` : '没有待签署的提案'}</h1><p className="lead">{owners} 名签名人中 {threshold} 人签署后自动执行。请逐份核对内容再签。</p>
-    <Table empty="没有签署中的提案" head={['编号', '内容', '发起人', '文件', '已签署', '状态', '']} rows={live.map((p: any) => [...cols(p), <div className="acts">{me.role === 'director' && !p.mine && <Act label="签署" title="签署提案" url={`/admin/proposals/${p.id}/sign`} facts={[['内容', p.title], ['已签署', `${p.signed.length} / ${threshold}`]]} done={(r) => r.executed ? '签名已满，提案已执行' : `已签署，${r.signed} / ${r.threshold}`} />}{p.by === me.displayName && <Act kind="ghost" label="撤回" title="撤回提案" url={`/admin/proposals/${p.id}/cancel`} pin={false} done="已撤回" />}</div>])} />
+    <Table empty="没有签署中的提案" head={['编号', '内容', '发起人', '文件', '已签署', '状态', '']} rows={live.map((p: any) => [...cols(p), <div className="acts">{me.role === 'director' && !p.mine && <Act label="签署" title="签署提案" url={`/admin/proposals/${p.id}/sign`} facts={[['内容', p.title], ['已签署', `${p.signed.length} / ${threshold}`]]} done={(r) => r.executed ? '签名已满，提案已执行' : `已签署，${r.signed} / ${r.threshold}`} />}{p.by === me.displayName && <Act kind="ghost" label="撤回" title="撤回提案" url={`/admin/proposals/${p.id}/cancel`} done="已撤回" />}</div>])} />
     <h2>历史提案</h2><Table empty="还没有历史提案" head={['编号', '内容', '发起人', '文件', '签署人', '状态']} rows={items.filter((p: any) => !live.includes(p)).map(cols)} /></>;
 }
 

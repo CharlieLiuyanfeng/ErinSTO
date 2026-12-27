@@ -8,7 +8,7 @@ import { fail } from './errors.ts';
 import { adminActions, cancelAction, checkProposal, createAction, readyCount, releaseAction, submitAction } from './corporate.ts';
 import { propose, safeInfo, sign as govSign } from './gov.ts';
 import { cents, intId, qty } from './routes-portal.ts';
-import { distributions, market, navHistory, orders, people, register, toPerson, trades, walletMap, withdrawals, ZERO32 } from './views.ts';
+import { distributions, market, minCutoff, navHistory, orders, people, register, toPerson, trades, walletMap, withdrawals, ZERO32 } from './views.ts';
 import { events, syncEvents } from './indexer.ts';
 
 const STAFF = ROLES.filter((r) => r !== 'shareholder');
@@ -124,12 +124,13 @@ export function adminRoutes(app: FastifyInstance) {
     const h = await navHistory();
     // 复核人独立录入净资产总额，不预先显示提交值
     if (u.role === 'nav_reviewer') for (const r of h.reports) if (r.status === 'submitted') r.nav_total = null;
-    return { market: await market(), versions: h.versions, bands: h.bands, reports: h.reports, auditor: await read('NavOracle', 'auditor') };
+    return { market: await market(), versions: h.versions, bands: h.bands, reports: h.reports, minCutoff: await minCutoff(), auditor: await read('NavOracle', 'auditor') };
   });
   post('/nav', ['nav_submitter'], async (u, b) => {
     const h = await document(b.reportHash, '审计报告');
     const cutoff = ts(b.cutoffAt, '审计截止日'), now = Number((await pub.getBlock()).timestamp);
     if (cutoff > now) fail('审计截止日不能晚于今天');
+    if (cutoff < await minCutoff()) fail('审计截止日太早，不能早于上一份已通过报告的截止时间', 'CUTOFF_TOO_EARLY');
     const [notice] = await read<[bigint, bigint]>('NavOracle', 'timing');
     const eff = b.effectiveAt ? ts(b.effectiveAt, '生效时间') : now + Number(notice);
     // 分红等调整如已计入报告，须由提交人逐项勾选，避免重复扣减（P-10）
@@ -151,6 +152,7 @@ export function adminRoutes(app: FastifyInstance) {
   });
   post('/nav/:id/submit', ['nav_submitter'], async (u, _b, a) => {
     const r = await navRow(a.id, 'signed');
+    if (Number(r.cutoff_at) < await minCutoff()) fail('审计截止日早于上一份已通过报告的截止时间，请作废后重新录入', 'CUTOFF_TOO_EARLY', 409);
     const x = await send(await signer(u), 'NavOracle', 'submitNav', [report(r), r.auditor_sig]);
     await q('UPDATE nav_reports SET submitted_by=$2 WHERE id=$1', [r.id, u.id]);
     return { tx: x.hash };

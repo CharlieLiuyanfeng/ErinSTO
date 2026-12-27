@@ -232,7 +232,9 @@ await test('特殊划转:合规官不能单独执行,多签后到账', async () 
   const b = await pos(n1); assert.equal((await investor('孙示例')).balance, b.balance); await govern({ kind: 'case', caseId: c.caseId }, comp); assert.equal(BigInt((await pos(n1)).balance) - BigInt(b.balance), 7n);
 });
 await test('净值更新:双人复核,公示期暂停成交,生效后区间改变', async () => {
-  const h = await sub.doc('报告二.txt', '虚构报告二'), now = (await market()).now, x = await sub.post('/admin/nav', { period: '期间二', reportHash: h, cutoffAt: now - 5, navTotal: '12000000' });
+  const h = await sub.doc('报告二.txt', '虚构报告二'), now = (await market()).now, min = (await sub.get('/admin/nav')).minCutoff;
+  assert.ok(min > 0); await refused(sub.post('/admin/nav', { period: '期间二', reportHash: h, cutoffAt: min - 1, navTotal: '12000000' }), 'CUTOFF_TOO_EARLY');
+  const x = await sub.post('/admin/nav', { period: '期间二', reportHash: h, cutoffAt: now - 5, navTotal: '12000000' });
   await refused(sub.post(`/admin/nav/${x.id}/submit`), 'CLOSED'); await aud.post(`/admin/nav/${x.id}/sign`); await sub.post(`/admin/nav/${x.id}/submit`);
   assert.equal((await nrev.get('/admin/nav')).reports[0].nav_total, null); await refused(nrev.post(`/admin/nav/${x.id}/review`, { approve: true, navTotal: '12000001' }), 'MISMATCH');
   await nrev.post(`/admin/nav/${x.id}/review`, { approve: true, navTotal: '12000000' }); assert.equal((await market()).navState, 2); await refused(sell(h2, '1', '10'), 'TradingUnavailable');
