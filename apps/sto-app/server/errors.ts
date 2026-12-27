@@ -86,5 +86,10 @@ export const contractErrors: Record<string, (a: any[]) => string> = {
   WrongWithdrawalStatus: () => '这笔出金当前不能执行这一步',
   UnknownAdjustment: () => '净值调整编号不存在',
   AdjustmentAlreadyApplied: () => '这项净值调整已计入',
+  InvalidSupply: () => '减少的数量无效，不能把总股本减到 0',
+  WouldZeroHolder: () => '有股东会因减资归零，请先另行处理',
+  NotProportional: () => '减资没有按持股比例分配',
+  InvalidConsent: () => '股东的回购同意签名无效',
+  ConsentAlreadyUsed: () => '这份回购同意已经使用过',
   EnforcedPause: () => '系统已暂停',
 };
