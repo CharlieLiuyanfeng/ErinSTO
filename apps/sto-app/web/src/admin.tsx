@@ -87,17 +87,19 @@ function Nav({ me }: { me: any }) {
 
 function Rules({ me }: { me: any }) {
   const d = useData('/admin/nav'); if (!d.data) return <Loading d={d} />;
-  const { market: m, bands } = d.data, dir = me.role === 'director', next = bands[0] && Number(bands[0].effectiveAt) > m.now ? bands[0] : null;
+  const { market: m } = d.data, dir = me.role === 'director', { band: next, timing, auditor } = m.scheduled;
   return <><h1>交易规则</h1><p className="lead">规则改动由董事发起，除减资公示期外都要治理多签签署后执行。改动不影响已经创建的挂单和已经发起的减资。</p>
     <Table empty="" head={['规则', '当前值', '说明', '']} rows={[
-      ['价格浮动区间', `±${m.bandBps / 100}%`, next ? `${time(next.effectiveAt)} 改为 ±${next.newBps / 100}%` : `可设 0.01% 至 ${m.maxBandBps / 100}%，公示 ${span(m.timing.notice)}后生效`, dir && <div className="acts"><Act label="提议修改" title="修改价格浮动区间" url="/admin/proposals" fields={[{ name: 'x', label: '浮动比例（%）', type: 'number', value: String(m.bandBps / 100), hint: `0.01 至 ${m.maxBandBps / 100}，最多两位小数`, check: (v) => !(/^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= 0.01 && Number(v) * 100 <= m.maxBandBps) && `请填 0.01 至 ${m.maxBandBps / 100}，最多两位小数` }]} body={(v) => ({ kind: 'band', bps: Math.round(Number(v.x) * 100) })} done={proposed} /></div>],
+      ['价格浮动区间', `±${m.bandBps / 100}%`, next ? `${time(next.at)} 改为 ±${next.bps / 100}%` : `可设 0.01% 至 ${m.maxBandBps / 100}%，收窄在 ${span(m.timing.notice)}后生效，放宽至少 48 小时后生效`, dir && <div className="acts"><Act label="提议修改" title="修改价格浮动区间" url="/admin/proposals" fields={[{ name: 'x', label: '浮动比例（%）', type: 'number', value: String(m.bandBps / 100), hint: `0.01 至 ${m.maxBandBps / 100}，最多两位小数`, check: (v) => !(/^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= 0.01 && Number(v) * 100 <= m.maxBandBps) && `请填 0.01 至 ${m.maxBandBps / 100}，最多两位小数` }]} body={(v) => ({ kind: 'band', bps: Math.round(Number(v.x) * 100) })} done={proposed} />{next && <Act kind="ghost" label="提议撤销" title="撤销等待生效的更改" url="/admin/proposals" note="须在生效前完成多签签署。撤销后继续使用当前区间。" body={() => ({ kind: 'bandCancel' })} done={proposed} />}</div>],
       ['优先购买权', m.rofr.enabled ? '已开启' : '已关闭', `通知期 ${span(m.rofr.noticePeriod)};超额认购按持股比例分配；只影响新挂单`, dir && <div className="acts"><Act label="提议修改" title="修改优先购买权" url="/admin/proposals" fields={[{ name: 'on', label: '开启优先购买权', type: 'check', value: m.rofr.enabled }, ...spanFields('通知期', m.rofr.noticePeriod, '最长 30 天，正式使用建议 30 天。测试时可以设成几分钟')]} body={(v) => ({ kind: 'rofr', enabled: v.on, noticeSeconds: toSeconds(v) })} done={proposed} /></div>],
       ['减资公示期', span(m.reduceNotice), '公示期满才能提交多签；只影响之后发起的减资', dir && <div className="acts"><Act label="修改" title="修改减资公示期" url="/admin/capital/notice" note="修改立即生效并留下操作记录，不需要多签。已经发起的减资仍按发起时的公示期。" fields={spanFields('公示期', m.reduceNotice, '最长 365 天，正式使用建议不少于 45 天。测试时可以设成几分钟')} body={(v) => ({ seconds: toSeconds(v) })} done="减资公示期已修改" /></div>],
       ['股东人数上限', `${m.maxHolders} 人`, `当前 ${m.holderCount} 人；绝对上限 50 写死在合约里`, dir && <div className="acts"><Act label="提议修改" title="修改股东人数上限" url="/admin/proposals" fields={[{ name: 'max', label: '人数上限', type: 'number', value: String(m.maxHolders), hint: `${m.holderCount} 至 50 之间` }]} body={(v) => ({ kind: 'cap', max: v.max })} done={proposed} /></div>],
       ['交易状态', m.paused ? <Tag c="r">已暂停</Tag> : <Tag c="k">开放</Tag>, '合规官可暂停，恢复须治理多签；暂停期间挂单和通知期停止计时，最多顺延 30 天', <div className="acts">{me.role === 'compliance' && !m.paused && <Act kind="danger" label="暂停交易" title="暂停全部交易" url="/admin/trading/pause" note="暂停期间仍可撤单和领取分红。未结束的挂单和优先购买通知期停止计时，每张最多顺延 30 天。" fields={[{ name: 'reason', label: '暂停原因' }]} done="交易已暂停" />}{dir && m.paused && <Act label="提议恢复" title="恢复交易" url="/admin/proposals" body={() => ({ kind: 'resumeTrading' })} done={proposed} />}</div>],
       ['资金结算', m.halted ? <Tag c="r">已暂停</Tag> : <Tag c="k">正常</Tag>, '对账发现凭证多于托管余额时自动暂停', dir && m.halted && <div className="acts"><Act label="提议恢复" title="恢复资金结算" url="/admin/proposals" body={() => ({ kind: 'resumeCash' })} done={proposed} /></div>],
       ['结算货币', currencyName(m.currency), '合约部署时写定，不能修改；换币种要重新部署整套合约', ''],
-      ['净值有效期', span(m.timing.validity), '过期后停止股东间成交', ''],
+      ['净值有效期', span(m.timing.validity), timing ? `${time(timing.at)} 改为 ${span(timing.validity)}` : '过期后停止股东间成交', ''],
+      ['净值公示期', span(m.timing.notice), timing ? `${time(timing.at)} 改为 ${span(timing.notice)}` : '改动须治理多签批准，48 小时后生效', ''],
+      ['审计签名人', <Hash h={d.data.auditor} />, auditor ? <>{time(auditor.at)} 改为 <Hash h={auditor.address} /></> : '改动须治理多签批准，48 小时后生效', ''],
     ]} /></>;
 }
 

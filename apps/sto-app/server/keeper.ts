@@ -23,10 +23,8 @@ export function startKeeper(key: Hex, seconds: number, log: (m: string) => void)
       const now = await nowOnChain();
       // 先除息,再让到期的净值或区间生效,最后处理挂单
       if (has('DividendDistributor')) for (const d of await distributions()) if (d.status === 'approved' && d.recordAt < now) await run(`第 ${d.id} 次分红生成快照`, 'DividendDistributor', 'finalizeSnapshot', [BigInt(d.id)]);
-      const [navs, bands, versions] = await Promise.all([events('NavOracle', 'NavReviewed'), events('NavOracle', 'BandScheduled'), events('NavOracle', 'PriceVersionCreated')]);
-      const lastV = versions.at(-1)?.ts ?? 0;
-      // 首个净值之前没有价格版本，区间单独到期不需要处理，会随首个净值一起生效
-      const due = [...navs.filter((e) => e.args.approved && !versions.some((v) => v.args.navId === e.args.navId)), ...(versions.length ? bands : [])].some((e) => Number(e.args.effectiveAt) <= now && Number(e.args.effectiveAt) > 0 && (e.name === 'NavReviewed' || Number(e.args.effectiveAt) > lastV));
+      // 合约已推算出、但还没有写入的价格版本
+      const due = Number(await read<bigint>('NavOracle', 'currentVersion')) > (await events('NavOracle', 'PriceVersionCreated')).length;
       if (due) await run('净值或区间生效', 'NavOracle', 'sync', []);
       const all = await orders();
       for (const o of all) if (o.status === 'rofr') {

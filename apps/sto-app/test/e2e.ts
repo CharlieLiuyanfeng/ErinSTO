@@ -303,7 +303,12 @@ await test('净值更新:双人复核,公示期暂停成交,生效后区间改�
   await until('新净值生效', async () => { const m = await market(); return m.navState === 1 && m.price.navPerToken === '12000000'; }); assert.equal((await market()).price.minPrice, '840');
   assert.ok((await h2.req('GET', '/docs/' + h)).text.includes('虚构报告二'));
 });
-await test('浮动区间:多签改为 5% 后按新区间校验', async () => { assert.equal((await market()).maxBandBps, 5000); for (const bps of [0, 5001, 1.5]) await refused(dir[0].post('/admin/proposals', { kind: 'band', bps }), 'BAD_REQUEST'); await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand'); });
+await test('浮动区间:多签改为 5% 后按新区间校验', async () => { assert.equal((await market()).maxBandBps, 5000); for (const bps of [0, 5001, 1.5]) await refused(dir[0].post('/admin/proposals', { kind: 'band', bps }), 'BAD_REQUEST'); await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand');
+  // 放宽至少等 48 小时(本地链的公示期只有几秒),生效前可由多签撤销
+  await refused(dir[0].post('/admin/proposals', { kind: 'bandCancel' }), 'CLOSED'); await govern({ kind: 'band', bps: 3000 });
+  const m = await market(); assert.equal(m.bandBps, 500); assert.equal(m.scheduled.band.bps, 3000); assert.ok(m.scheduled.band.at - m.now > 47 * 3600); assert.equal((await h2.get('/portal/nav')).market.scheduled.band.bps, 3000);
+  await govern({ kind: 'bandCancel' }); assert.equal((await market()).scheduled.band, null); assert.equal((await market()).bandBps, 500);
+});
 await test('暂停:合规官可暂停,恢复须多签,期间挂单停止计时', async () => {
   const id = await sell(h2, '1', plainPrice((await market()).price.minPrice)), end = (await order(id)).expiresAt;
   await comp.post('/admin/trading/pause', { reason: '演练' }); await refused(sell(h2, '1', plainPrice((await market()).price.minPrice)), /Paus/); await govern({ kind: 'resumeTrading' });

@@ -32,12 +32,14 @@ function Home({ go }: { go: (p: string) => void }) {
 
 function Nav() {
   const d = useData('/portal/nav'); if (!d.data) return <Loading d={d} />;
-  const { market: m, versions, reports, bands } = d.data;
+  const { market: m, versions, reports } = d.data;
   return <><h1>参考净值与价格区间</h1><p className="lead">参考净值来自定期审计，不是实时估值。成交价必须在净值上下 {m.price ? m.price.bandBps / 100 : m.bandBps / 100}% 以内。</p>
     {blocked(m) && <div className="note">{blocked(m)}。</div>}
     <PriceScale m={m} />
     {m.price && <p className="mute">自 {time(m.price.startedAt)} 起有效，{time(m.price.expiresAt)} 过期。过期后暂停交易，直到新净值生效。</p>}
-    {bands[0] && Number(bands[0].effectiveAt) > m.now && <div className="note">浮动比例将在 {time(bands[0].effectiveAt)} 改为 ±{bands[0].newBps / 100}%，越界的挂单会失效。</div>}
+    {m.scheduled.band && <div className="note">浮动比例将在 {time(m.scheduled.band.at)} 改为 ±{m.scheduled.band.bps / 100}%，越界的挂单会失效。</div>}
+    {m.scheduled.timing && <div className="note">净值公示期将在 {time(m.scheduled.timing.at)} 改为 {span(m.scheduled.timing.notice)}，有效期改为 {span(m.scheduled.timing.validity)}。</div>}
+    {m.scheduled.auditor && <div className="note">审计签名人将在 {time(m.scheduled.auditor.at)} 更换。</div>}
     <h2>审计报告</h2><Table empty="还没有通过复核的报告" head={['审计期间', '审计截止日', '#净资产（元）', '生效时间', '报告哈希', '']} rows={reports.map((r: any) => [r.period, time(r.cutoffAt).slice(0, 10), money(r.navTotal), time(r.effectiveAt), <span className="mono" title={r.hash}>{short(r.hash)}</span>, <div className="acts"><Verify hash={r.hash} /><a className="b sm ghost" href={'/api/docs/' + r.hash} download>下载</a></div>])} />
     <h2>价格版本</h2><Table empty="首个净值尚未生效" head={['生效时间', '#每枚净值', '#最低价', '#最高价']} rows={versions.map((v: any) => [time(v.ts), nav6(v.navPerToken), money(v.minPrice), money(v.maxPrice)])} /></>;
 }

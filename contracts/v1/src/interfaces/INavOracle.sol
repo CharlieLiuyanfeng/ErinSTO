@@ -22,6 +22,13 @@ interface INavOracle {
         DividendCancelled
     }
 
+    /// @dev 已安排、尚未生效的治理更改
+    enum ScheduledChange {
+        Band,
+        Timing,
+        Auditor
+    }
+
     struct NavReport {
         bytes32 reportHash;
         uint64 cutoffAt; // 审计截止日
@@ -53,6 +60,10 @@ interface INavOracle {
     event NavReviewed(uint256 indexed navId, address indexed reviewer, bool approved, uint64 effectiveAt);
     event BandScheduled(uint16 oldBps, uint16 newBps, uint64 effectiveAt);
     event TimingChanged(uint64 noticePeriod, uint64 validityPeriod);
+    event TimingScheduled(uint64 noticePeriod, uint64 validityPeriod, uint64 effectiveAt);
+    event AuditorScheduled(address indexed oldAuditor, address indexed newAuditor, uint64 effectiveAt);
+    event ScheduledChangeCancelled(ScheduledChange indexed change, address indexed by);
+    /// @dev TimingChanged、AuditorChanged 在到期后首次 sync 时发出,生效时间以 Scheduled 事件为准
     event ExDividendScheduled(bytes32 indexed adjustmentId, uint64 recordAt);
     event AuditorChanged(address indexed oldAuditor, address indexed newAuditor);
     event AdjustmentApplied(bytes32 indexed adjustmentId, AdjustmentKind indexed kind, uint256 amount);
@@ -72,18 +83,21 @@ interface INavOracle {
     error UnknownAdjustment(bytes32 adjustmentId);
     error AdjustmentAlreadyApplied(bytes32 adjustmentId);
     error InvalidTiming();
+    error NothingScheduled(ScheduledChange change);
     error ZeroValue();
 
     /// @dev NAV_SUBMITTER。附审计机构对报告的 EIP-712 签名
     function submitNav(NavReport calldata report, bytes calldata auditorSignature) external returns (uint256 navId);
     /// @dev NAV_REVIEWER,不得与提交人相同。通过后进入公示期;公示期内可再以 false 撤回
     function reviewNav(uint256 navId, bool approved) external;
-    /// @dev GOVERNANCE。范围 1 至 5000(0.01% 至 50%),公示期后生效
+    /// @dev GOVERNANCE。范围 1 至 5000(0.01% 至 50%)。收窄在公示期后生效;放宽取公示期与 48 小时中较长的
     function scheduleBand(uint16 newBps) external;
-    /// @dev GOVERNANCE。首版部署值:公示期 24 小时,NAV 有效期 180 天;只影响之后提交的 NAV
+    /// @dev GOVERNANCE。首版部署值:公示期 24 小时,NAV 有效期 180 天。48 小时后生效,只影响生效之后复核的 NAV
     function setTiming(uint64 noticePeriod, uint64 validityPeriod) external;
-    /// @dev GOVERNANCE。审计机构的签名地址(EOA 或 ERC-1271 合约)
+    /// @dev GOVERNANCE。审计机构的签名地址(EOA 或 ERC-1271 合约)。48 小时后生效,之前仍只认原签名人
     function setAuditor(address newAuditor) external;
+    /// @dev GOVERNANCE。撤销尚未生效的更改;重新安排同一项则覆盖原安排并重新计时
+    function cancelScheduled(ScheduledChange change) external;
     /// @notice 任何人可调用,把已到时间的 NAV 或区间落成新版本。读取函数须按时间推导,不依赖它是否被调用
     function sync() external;
     /// @dev CORPORATE_ACTIONS 或 DISTRIBUTOR。调整额单位为分;Split 时为倍数
@@ -97,6 +111,10 @@ interface INavOracle {
     /// @notice price 是否在 fromVersion 至今的每一个版本里都未越界(T-07 永久失效)
     function isPriceValidSince(uint256 price, uint256 fromVersion) external view returns (bool);
     function timing() external view returns (uint64 noticePeriod, uint64 validityPeriod);
+    /// @notice 已安排、尚未生效的更改;没有时全部返回 0
+    function scheduledBand() external view returns (uint16 newBps, uint64 effectiveAt);
+    function scheduledTiming() external view returns (uint64 noticePeriod, uint64 validityPeriod, uint64 effectiveAt);
+    function scheduledAuditor() external view returns (address newAuditor, uint64 effectiveAt);
     /// @notice 待复核或公示中的 NAV,没有则为 0
     function pendingNavId() external view returns (uint256);
     function state() external view returns (NavState);

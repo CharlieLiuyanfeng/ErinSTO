@@ -63,7 +63,7 @@ export function portalRoutes(app: FastifyInstance) {
 
   get('/nav', async () => {
     const h = await navHistory();
-    return { market: await market(), versions: h.versions, bands: h.bands, reports: h.reports.filter((r) => r.status === 'approved').map((r) => ({ period: r.period, hash: r.report_hash, file: r.file, cutoffAt: r.cutoff_at, effectiveAt: r.effective_at, navTotal: r.nav_total })) };
+    return { market: await market(), versions: h.versions, reports: h.reports.filter((r) => r.status === 'approved').map((r) => ({ period: r.period, hash: r.report_hash, file: r.file, cutoffAt: r.cutoff_at, effectiveAt: r.effective_at, navTotal: r.nav_total })) };
   });
 
   get('/orders', async (u) => {

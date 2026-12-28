@@ -191,6 +191,7 @@ library StoDeployment {
             StoRoles.GOVERNANCE,
             _three(NavOracle.scheduleBand.selector, NavOracle.setAuditor.selector, NavOracle.setTiming.selector)
         );
+        _allow(m, t, StoRoles.GOVERNANCE, _one(NavOracle.cancelScheduled.selector));
         _allow(m, t, StoRoles.NAV_ADJUSTER, _one(NavOracle.applyAdjustment.selector));
         _allow(m, t, StoRoles.DISTRIBUTOR, _one(NavOracle.scheduleExDividend.selector));
 
