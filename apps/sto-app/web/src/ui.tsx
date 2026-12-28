@@ -70,7 +70,7 @@ export function Toast() {
 }
 export const toast = (m: string) => say(m);
 
-export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password'; value?: any; hint?: string; options?: [string, string][]; optional?: boolean; /** 填完离开输入框后检查，返回要提示的问题 */ check?: (v: string) => string | false; /** 自定义输入控件 */ render?: (v: any, set: (v: any) => void) => ReactNode }
+export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password' | 'pin'; value?: any; hint?: string; options?: [string, string][]; optional?: boolean; /** 填完离开输入框后检查，返回要提示的问题 */ check?: (v: string) => string | false; /** 自定义输入控件 */ render?: (v: any, set: (v: any) => void) => ReactNode }
 const UNITS: [string, string][] = [['86400', '天'], ['3600', '小时'], ['60', '分钟'], ['1', '秒']];
 /** 时长输入：数字加单位两个输入框，用 toSeconds 取回秒数 */
 export function spanFields(label: string, seconds: number, hint?: string): FieldDef[] {
@@ -78,6 +78,10 @@ export function spanFields(label: string, seconds: number, hint?: string): Field
   return [{ name: 'n', label, type: 'number', value: String(seconds / Number(unit)), hint }, { name: 'u', label: '单位', type: 'select', value: unit, options: UNITS }];
 }
 export const toSeconds = (v: any) => Math.round(Number(v.n) * Number(v.u));
+// 浏览器会忽略 password 输入框的 autocomplete="off"，把保存的登录密码填进交易密码，并把用户名填进它前面的文本框。
+// 所以交易密码用文本框加圆点遮挡；不支持遮挡的浏览器退回 password，避免明文显示。
+const PIN_TYPE = CSS.supports('-webkit-text-security', 'disc') ? 'text' : 'password';
+const digits = (s: string) => s.normalize('NFKC').replace(/\D/g, '').slice(0, 6);
 export function Field({ f, v, set }: { f: FieldDef; v: any; set: (v: any) => void }) {
   const [left, setLeft] = useState(false), bad = left && v && f.check?.(v);
   if (f.render) return <>{f.render(v, set)}</>;
@@ -87,6 +91,7 @@ export function Field({ f, v, set }: { f: FieldDef; v: any; set: (v: any) => voi
     {f.type === 'select' ? <select {...p}>{f.options!.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
       : f.type === 'textarea' ? <textarea rows={3} {...p} />
       : f.type === 'file' ? <input type="file" required={!f.optional} onChange={(e) => set(e.target.files?.[0] ?? null)} />
+      : f.type === 'pin' ? <input {...p} className="pin" type={PIN_TYPE} inputMode="numeric" autoComplete="off" spellCheck={false} onChange={(e) => set(digits(e.target.value))} />
       : <input type={f.type === 'number' ? 'text' : f.type ?? 'text'} inputMode={f.type === 'number' ? 'decimal' : undefined} autoComplete="off" {...p} />}
     {f.hint && <small>{f.hint}</small>}{bad && <small className="err" role="alert">{bad}</small>}</label>;
 }
@@ -128,7 +133,7 @@ function ActDialog(p: ActProps & { close: () => void }) {
     <h2>{p.title}</h2>{p.note && <p className="mute">{p.note}</p>}
     {(p.fields ?? []).map((f) => <Field key={f.name} f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />)}
     {facts && facts.length > 0 && <Facts items={facts} />}
-    {p.pin !== false && <Field f={{ name: 'pin', label: '交易密码', type: 'password', hint: '6 位数字，用于确认本次签名' }} v={pin} set={setPin} />}
+    {p.pin !== false && <Field f={{ name: 'pin', label: '交易密码', type: 'pin', hint: '6 位数字，用于确认本次签名' }} v={pin} set={setPin} />}
     {err && <p className="err" role="alert">{err}</p>}
     <div className="acts"><button type="button" className="b ghost" disabled={busy} onClick={p.close}>取消</button><button className={'b ' + (p.kind === 'danger' ? 'danger' : '')} disabled={busy}>{busy ? '处理中' : p.submit ?? p.label}</button></div>
   </form></dialog>;
@@ -184,7 +189,7 @@ function Login({ side, title, done }: { side: string; title: string; done: (u: a
   return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{mode === 'register' ? '注册后填写准入申请，由合规官审核。' : mode === 'activate' ? '供现有股东开通账户。激活码由公司合规官提供，只能使用一次。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p><p className="mute">运行在 {CHAIN_NAME} 链上 · 本地测试环境</p>
     {mode === 'activate' && <>{F({ name: 'code', label: '激活码', hint: '16 位，不分大小写，可以不填横线' })}{F({ name: 'idTail', label: '证件号码后四位', hint: '企业股东填统一社会信用代码的后四位' })}</>}
     {F({ name: 'username', label: '用户名', hint: mode === 'activate' ? '自己设定，3 至 40 位字母或数字' : undefined })}{F({ name: 'password', label: '登录密码', type: 'password', hint: isNew ? '至少 8 位' : undefined })}
-    {isNew && F({ name: 'pin', label: '交易密码', type: 'password', hint: '6 位数字，每次签名时使用' })}
+    {isNew && F({ name: 'pin', label: '交易密码', type: 'pin', hint: '6 位数字，每次签名时使用' })}
     {mode === 'activate' && F({ name: 'noProxy', label: '我确认不存在未披露的代持', type: 'check' })}
     {!isNew && cap !== undefined && <div className="captcha"><label className="field"><span>图形验证码</span>
       <input inputMode="numeric" maxLength={4} autoComplete="off" required placeholder="图中 4 位数字" value={v.captcha ?? ''} onChange={(e) => setV((o: any) => ({ ...o, captcha: e.target.value }))} /></label>
@@ -194,6 +199,6 @@ function Login({ side, title, done }: { side: string; title: string; done: (u: a
     {side === 'portal' && <footer className="icp"><a href={ICP_URL} target="_blank" rel="noopener noreferrer">{ICP_NUMBER}</a></footer>}</div>;
 }
 export function Secrets() {
-  return <Act kind="ghost" label="修改密码" title="修改密码" url="/me/secrets" pin={false} fields={[{ name: 'current', label: '当前登录密码', type: 'password' }, { name: 'password', label: '新登录密码', type: 'password', optional: true }, { name: 'pin', label: '新交易密码', type: 'password', optional: true }]} done="密码已修改" />;
+  return <Act kind="ghost" label="修改密码" title="修改密码" url="/me/secrets" pin={false} fields={[{ name: 'current', label: '当前登录密码', type: 'password' }, { name: 'password', label: '新登录密码', type: 'password', optional: true }, { name: 'pin', label: '新交易密码', type: 'pin', optional: true }]} done="密码已修改" />;
 }
 export const mount = (n: ReactNode) => createRoot(document.getElementById('root')!).render(n);

@@ -46,6 +46,7 @@ thead th{font-size:13px;color:var(--mute);font-weight:500;border-bottom:2px soli
 .dots{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:8px;max-width:400px;margin-bottom:12px}.dot{aspect-ratio:1;border-radius:50%;border:2px solid var(--ink)}.dot.on{background:var(--ink)}.dot.off{border-color:var(--line)}
 .field{display:block;margin:14px 0}.field>span{display:block;font-size:14px;font-weight:700;margin-bottom:4px}.field small{display:block;color:var(--mute);margin-top:4px}
 .field input:not([type=checkbox]):not([type=file]),.field select,.field textarea{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--edge);border-radius:4px;background:#fff}
+.field .pin{-webkit-text-security:disc}
 .check{display:flex;gap:10px;align-items:baseline;margin:14px 0}.check input{width:18px;height:18px;flex:none;position:relative;top:3px}
 dl>div{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--line)}dt{color:var(--mute);flex:none}dd{text-align:right;font-weight:700;overflow-wrap:anywhere}
 dialog{border:0;border-radius:8px;padding:0;width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);color:inherit}
