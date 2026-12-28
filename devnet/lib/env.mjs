@@ -39,7 +39,7 @@ function seconds(name, fallback) {
 export const PARAMS = {
   name: "Demo Equity",
   symbol: "DEMO",
-  currency: "TST",
+  currency: "CNY",
   bandBps: 1000,
   noticePeriod: seconds("NOTICE_PERIOD_SECONDS", 10),
   navValidity: seconds("NAV_VALIDITY_SECONDS", 180 * 86400),

@@ -261,6 +261,7 @@ await test('对账:凭证多于托管余额时自动暂停,多签恢复', async 
   await rec.post('/admin/reconcile', { custodyBalance: y(v), statementHash: st }); assert.equal((await market()).halted, false);
   await rec.post('/admin/reconcile', { custodyBalance: y(v - 1n), statementHash: st }); assert.equal((await market()).halted, true); await rec.post('/admin/reconcile', { custodyBalance: y(v), statementHash: st }); await govern({ kind: 'resumeCash' }); assert.equal((await market()).halted, false);
 });
+await test('结算货币:链上代码为人民币 CNY', async () => { assert.equal((await market()).currency, 'CNY'); });
 await test('名册:合计等于总股本,可查历史时点并导出', async () => {
   const r = await comp.get('/admin/register'); assert.equal(r.rows.reduce((a: bigint, x: any) => a + BigInt(x.balance), 0n), 1000000n);
   const past = await comp.get('/admin/register?at=' + (r.market.now - 5)); assert.equal(past.rows.reduce((a: bigint, x: any) => a + BigInt(x.balance), 0n), 1000000n); assert.ok((await comp.get('/admin/register.csv')).text.includes('示例控股有限公司'));

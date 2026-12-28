@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AdminCapital } from './capital.tsx';
+import { currencyName } from '../../shared/currency.ts';
 import { Act, blocked, Field, Figs, int, Loading, money, mount, nav6, NAV_STATE, pct, PriceScale, Secrets, Shell, short, span, Table, Tag, time, toCents, toLocal, toTs, useData, type FieldDef, spanFields, toSeconds } from './ui.tsx';
 
 type M = [string, string];
@@ -93,6 +94,7 @@ function Rules({ me }: { me: any }) {
       ['股东人数上限', `${m.maxHolders} 人`, `当前 ${m.holderCount} 人；绝对上限 50 写死在合约里`, dir && <div className="acts"><Act label="提议修改" title="修改股东人数上限" url="/admin/proposals" fields={[{ name: 'max', label: '人数上限', type: 'number', value: String(m.maxHolders), hint: `${m.holderCount} 至 50 之间` }]} body={(v) => ({ kind: 'cap', max: v.max })} done={proposed} /></div>],
       ['交易状态', m.paused ? <Tag c="r">已暂停</Tag> : <Tag c="k">开放</Tag>, '合规官可暂停，恢复须治理多签', <div className="acts">{me.role === 'compliance' && !m.paused && <Act kind="danger" label="暂停交易" title="暂停全部交易" url="/admin/trading/pause" note="暂停期间仍可撤单和领取分红。" fields={[{ name: 'reason', label: '暂停原因' }]} done="交易已暂停" />}{dir && m.paused && <Act label="提议恢复" title="恢复交易" url="/admin/proposals" body={() => ({ kind: 'resumeTrading' })} done={proposed} />}</div>],
       ['资金结算', m.halted ? <Tag c="r">已暂停</Tag> : <Tag c="k">正常</Tag>, '对账发现凭证多于托管余额时自动暂停', dir && m.halted && <div className="acts"><Act label="提议恢复" title="恢复资金结算" url="/admin/proposals" body={() => ({ kind: 'resumeCash' })} done={proposed} /></div>],
+      ['结算货币', currencyName(m.currency), '合约部署时写定，不能修改；换币种要重新部署整套合约', ''],
       ['净值有效期', span(m.timing.validity), '过期后停止股东间成交', ''],
     ]} /></>;
 }
