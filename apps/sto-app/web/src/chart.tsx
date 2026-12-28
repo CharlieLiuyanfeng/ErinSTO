@@ -4,7 +4,7 @@ import { Figs, int, Loading, money, nav6, Table, time, useData } from './ui.tsx'
 interface Trade { ts: number; price: string; amount: string }
 interface Step { from: number; to: number | null; nav: string; min: string; max: string }
 const DAY = 86400, RANGES: [string, number][] = [['7 天', 7], ['30 天', 30], ['90 天', 90], ['全部', 0]];
-const H = 300, TOP = 14, BOTTOM = 30, LEFT = 56, RIGHT = 64;
+const TOP = 14, BOTTOM = 30, LEFT = 56, RIGHT = 64;
 const yuan = (cents: string) => Number(cents) / 100, navYuan = (v: string) => Number(v) / 1e6;
 
 /** 取整齐的刻度间隔。价格最小单位是 0.01 元 */
@@ -33,6 +33,8 @@ export function PriceChart() {
   if (!d.data) return <>{head}<Loading d={d} /></>;
   if (!ready) return <>{head}<p className="empty">首个净值生效后显示价格走势</p></>;
 
+  // 图太窄时，跟着手指的提示框会盖住折线，改为在图下方固定位置显示
+  const small = w < 520, H = small ? 240 : 300;
   const { now, steps: all, trades } = d.data;
   // 历史比所选范围短时，从首个净值生效开始画，不留空白
   const t0 = Math.min(now - 60, Math.max(all[0].from, days ? now - days * DAY : 0)), range = now - t0;
@@ -59,7 +61,7 @@ export function PriceChart() {
       <span><svg width="26" height="12"><path d="M0 6H26" stroke="var(--mute)" strokeWidth="1.5" strokeDasharray="6 4" /></svg>参考净值</span>
       <span><svg width="26" height="12"><rect width="26" height="12" rx="2" fill="var(--key-soft)" /></svg>允许成交的区间</span></div>
     <div className="plot" ref={box}>{w > 0 && <svg height={H} viewBox={`0 0 ${w} ${H}`} role="img" tabIndex={pts.length ? 0 : undefined} aria-label={`价格走势图，${pts.length} 笔成交。${last ? `最近成交价 ${money(last.price)} 元。用左右方向键逐笔查看。` : ''}`}
-      onPointerMove={(e) => { if (pts.length) setAt(nearest(e.clientX - e.currentTarget.getBoundingClientRect().left)); }} onPointerLeave={() => setAt(null)} onKeyDown={key} onBlur={() => setAt(null)}>
+      onPointerMove={(e) => { if (pts.length) setAt(nearest(e.clientX - e.currentTarget.getBoundingClientRect().left)); }} onPointerDown={(e) => { if (pts.length) setAt(nearest(e.clientX - e.currentTarget.getBoundingClientRect().left)); }} onPointerLeave={(e) => { if (e.pointerType === 'mouse') setAt(null); }} onKeyDown={key} onBlur={() => setAt(null)}>
       {steps.map((s, i) => <rect key={i} x={x(s.from)} width={Math.max(0, x(s.to ?? now) - x(s.from))} y={y(yuan(s.max))} height={y(yuan(s.min)) - y(yuan(s.max))} fill="var(--key-soft)" />)}
       {priceTicks(lo, hi).map((v) => <g key={v}><path d={`M${LEFT} ${y(v)}H${w - RIGHT}`} stroke="var(--line)" /><text x={LEFT - 10} y={y(v)} dy=".35em" textAnchor="end">{v.toFixed(2)}</text></g>)}
       {Array.from({ length: nx }, (_, i) => t0 + (range * i) / (nx - 1)).map((t, i) => <text key={i} x={x(t)} y={H - 8} textAnchor={i === 0 ? 'start' : i === nx - 1 ? 'end' : 'middle'}>{tick(t, range)}</text>)}
@@ -70,7 +72,8 @@ export function PriceChart() {
       {pts.map((t, i) => (pts.length <= 60 || i === pts.length - 1 || i === at) && <circle key={i} cx={x(t.ts)} cy={y(yuan(t.price))} r={i === at ? 6 : 4} fill="var(--ink)" stroke="#fff" strokeWidth="2" />)}
       {last && <text className="v" x={x(last.ts) + 10} y={y(yuan(last.price))} dy=".35em">{money(last.price)}</text>}
     </svg>}
-      {hit && <div className="tip" role="status" style={hx > w / 2 ? { right: w - hx + 12 } : { left: hx + 12 }}><b>{money(hit.price)} 元</b><br />{int(hit.amount)} 枚<br />{time(hit.ts)}{hs && <><br />当时净值 {nav6(hs.nav)}<br />允许 {money(hs.min)} 至 {money(hs.max)}</>}</div>}</div>
+      {small && pts.length > 0 ? <div className="tip fixed" role="status">{hit ? <><b>{money(hit.price)} 元</b>，{int(hit.amount)} 枚<br />{time(hit.ts)}{hs && <><br />当时净值 {nav6(hs.nav)}，允许 {money(hs.min)} 至 {money(hs.max)}</>}</> : '点按或滑动图表，查看每笔成交'}</div>
+        : hit && <div className="tip" role="status" style={hx > w / 2 ? { right: w - hx + 12 } : { left: hx + 12 }}><b>{money(hit.price)} 元</b><br />{int(hit.amount)} 枚<br />{time(hit.ts)}{hs && <><br />当时净值 {nav6(hs.nav)}<br />允许 {money(hs.min)} 至 {money(hs.max)}</>}</div>}</div>
     <p className="mute">只统计公开挂单的成交，不含指定受让方的转让。</p>
     {pts.length > 0 && <details><summary>查看成交明细</summary><Table empty="" head={['时间', '#单价（元）', '#数量（枚）', '#当时净值']} rows={[...pts].reverse().map((t) => [time(t.ts), money(t.price), int(t.amount), nav6(stepAt(t.ts)?.nav ?? 0)])} /></details>}
   </section>;
