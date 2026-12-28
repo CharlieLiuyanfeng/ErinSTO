@@ -145,7 +145,7 @@ contract ShareExchangeTest is Market {
     }
 
     function testFuzz_fill(uint256 bps, uint256 price, uint256 listed, uint256 amount) public {
-        _setBand(uint16(bound(bps, 1, 3000)));
+        _setBand(uint16(bound(bps, 1, 5000)));
         uint256 lo = oracle.getVersion(oracle.currentVersion()).minPrice;
         uint256 hi = oracle.getVersion(oracle.currentVersion()).maxPrice;
         price = bound(price, lo, hi);

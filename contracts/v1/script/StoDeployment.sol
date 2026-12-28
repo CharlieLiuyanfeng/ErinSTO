@@ -24,7 +24,7 @@ library StoDeployment {
         string symbol;
         bytes3 currency;
         address auditor;
-        uint16 bandBps; // 1000 = ±10%
+        uint16 bandBps; // 3000 = ±30%(默认建议值)
         uint64 navNotice; // 24 小时
         uint64 navValidity; // 180 天
         bool rofrEnabled; // true

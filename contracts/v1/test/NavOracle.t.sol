@@ -141,9 +141,26 @@ contract NavOracleTest is Market {
         vm.startPrank(p.governance);
         vm.expectRevert(abi.encodeWithSelector(INavOracle.InvalidBand.selector, 0));
         oracle.scheduleBand(0);
-        vm.expectRevert(abi.encodeWithSelector(INavOracle.InvalidBand.selector, 3001));
-        oracle.scheduleBand(3001);
-        oracle.scheduleBand(3000);
+        vm.expectRevert(abi.encodeWithSelector(INavOracle.InvalidBand.selector, 5001));
+        oracle.scheduleBand(5001);
+        oracle.scheduleBand(1);
+        oracle.scheduleBand(5000);
+    }
+
+    /// 默认 ±30% 与上限 ±50%:边界价格可以挂单,差 1 分即拒绝
+    function test_TC_P18_defaultAndMaxBand() public {
+        _setBand(3000);
+        _expectBand(699, 700, 1300);
+        _expectBand(1301, 700, 1300);
+        _order(1, 1, 700);
+        uint256 top = _order(1, 1, 1300);
+        _setBand(5000);
+        _expectBand(499, 500, 1500);
+        _expectBand(1501, 500, 1500);
+        _order(1, 1, 500);
+        _fill(2, _order(1, 1, 1500), 1);
+        _setBand(3000);
+        _fill(2, top, 1); // 放宽再收回,没有越过界的挂单仍有效
     }
 
     function test_TC_P20_tradesDoNotMoveNav() public {
@@ -217,11 +234,11 @@ contract NavOracleTest is Market {
     /// 接受当且仅当 |price - NAV| <= NAV × X%,用未取整的整数式独立判断
     function testFuzz_band(uint256 total, uint256 bps, uint256 price) public {
         total = bound(total, 0, 1e24);
-        bps = bound(bps, 1, 3000);
+        bps = bound(bps, 1, 5000);
         _setBand(uint16(bps));
         _publishNav(total);
         uint256 nav = total * 1e4 / SUPPLY; // 0.000001 元
-        price = bound(price, 1, nav * 3 / 2 / 1e4 + 2);
+        price = bound(price, 1, nav * 2 / 1e4 + 2);
         uint256 diff = price * 1e4 > nav ? price * 1e4 - nav : nav - price * 1e4;
         (bool ok,) = address(oracle).staticcall(abi.encodeCall(oracle.requirePriceInBand, (price)));
         assertEq(ok, diff * 10_000 <= nav * bps);

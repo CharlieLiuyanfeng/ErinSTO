@@ -17,7 +17,7 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
     using SafeCast for uint256;
 
     uint256 private constant BPS = 10_000;
-    uint16 public constant MAX_BAND_BPS = 3_000;
+    uint16 public constant MAX_BAND_BPS = 5_000;
     bytes32 private constant REPORT_TYPEHASH = keccak256(
         "NavReport(bytes32 reportHash,uint64 cutoffAt,uint64 effectiveAt,uint256 navTotal,bytes32[] includedAdjustments)"
     );

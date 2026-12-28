@@ -111,7 +111,7 @@ await test('首个净值:每枚 1.00 元;生效前后股东都不能交易,启�
   await refused(d1.post('/admin/init/live'), 'NOT_READY', /净值/);
   const x = await sub.post('/admin/nav', { period: '示例期间', reportHash: await sub.doc('报告.txt', '虚构报告'), cutoffAt: (await state()).market.now - 86400, navTotal: '10000000.00' });
   await aud.post(`/admin/nav/${x.id}/sign`); await sub.post(`/admin/nav/${x.id}/submit`); await rev.post(`/admin/nav/${x.id}/review`, { approve: true, navTotal: '10000000.00' });
-  await until('净值生效', async () => (await state()).steps.nav); const m = (await state()).market; assert.equal(m.price.navPerToken, '1000000'); assert.equal(m.price.minPrice, '90'); assert.equal(m.price.maxPrice, '110');
+  await until('净值生效', async () => (await state()).steps.nav); const m = (await state()).market; assert.equal(m.price.navPerToken, '1000000'); assert.equal(m.price.minPrice, '70'); assert.equal(m.price.maxPrice, '130');
   await refused((await as(first)).post('/portal/orders', { amount: '1', price: '1', days: 7 }), 'NOT_LIVE');
 });
 await test('启用:3 名董事签署后开放,初始化永久关闭', async () => {

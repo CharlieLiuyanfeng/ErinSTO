@@ -58,8 +58,8 @@ await test('权限:交易密码连续错误 5 次后锁定,正确密码也不能
   await refused(c.post('/portal/withdrawals', { amount: '1' }), 'LOCKED');
 });
 await test('挂单:区间外被拒,区间内成功并锁定股权', async () => {
-  await refused(sell(h2, '10', '11.01'), 'PriceOutOfBand');
-  await refused(sell(h2, '10', '8.99'), 'PriceOutOfBand');
+  await refused(sell(h2, '10', '13.01'), 'PriceOutOfBand');
+  await refused(sell(h2, '10', '6.99'), 'PriceOutOfBand');
   await refused(sell(h2, '1.5', '10'), 'BAD_REQUEST');
   await refused(sell(h2, '10', '10.001'), 'BAD_REQUEST');
 });
@@ -182,7 +182,7 @@ await test('优先购买:开启后按持股比例分配,多锁资金退回,关�
   await govern({ kind: 'rofr', enabled: false, noticeSeconds: 604800 });
 });
 await test('分红:快照除息、越界挂单自动失效、注资、领取一次、派发其余', async () => {
-  const high = await sell(h2, '10', '10.90'), ok = await sell(h2, '10', '10.40');
+  const high = await sell(h2, '10', '12.90'), ok = await sell(h2, '10', '10.40');
   const now = (await market()).now, res = await dir[0].doc('决议.txt', '虚构分红决议');
   await govern({ kind: 'dividend', name: '示例分红', total: '500000', recordAt: now + 25, evidenceHash: res });
   await refused(h2.req('GET', '/docs/' + res), 'NOT_FOUND');
@@ -262,10 +262,10 @@ await test('净值更新:双人复核,公示期暂停成交,生效后区间改�
   await refused(sub.post(`/admin/nav/${x.id}/submit`), 'CLOSED'); await aud.post(`/admin/nav/${x.id}/sign`); await sub.post(`/admin/nav/${x.id}/submit`);
   assert.equal((await nrev.get('/admin/nav')).reports[0].nav_total, null); await refused(nrev.post(`/admin/nav/${x.id}/review`, { approve: true, navTotal: '12000001' }), 'MISMATCH');
   await nrev.post(`/admin/nav/${x.id}/review`, { approve: true, navTotal: '12000000' }); assert.equal((await market()).navState, 2); await refused(sell(h2, '1', '10'), 'TradingUnavailable');
-  await until('新净值生效', async () => { const m = await market(); return m.navState === 1 && m.price.navPerToken === '12000000'; }); assert.equal((await market()).price.minPrice, '1080');
+  await until('新净值生效', async () => { const m = await market(); return m.navState === 1 && m.price.navPerToken === '12000000'; }); assert.equal((await market()).price.minPrice, '840');
   assert.ok((await h2.req('GET', '/docs/' + h)).text.includes('虚构报告二'));
 });
-await test('浮动区间:多签改为 5% 后按新区间校验', async () => { await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand'); });
+await test('浮动区间:多签改为 5% 后按新区间校验', async () => { assert.equal((await market()).maxBandBps, 5000); for (const bps of [0, 5001, 1.5]) await refused(dir[0].post('/admin/proposals', { kind: 'band', bps }), 'BAD_REQUEST'); await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand'); });
 await test('暂停:合规官可暂停,恢复须多签', async () => { await comp.post('/admin/trading/pause', { reason: '演练' }); await refused(sell(h2, '1', plainPrice((await market()).price.minPrice)), /Paus/); await govern({ kind: 'resumeTrading' }); await h2.post(`/portal/orders/${await sell(h2, '1', plainPrice((await market()).price.minPrice))}/cancel`); });
 await test('资金保障:股东能看到凭证总量和最近对账,看不到公司余额和他人数据', async () => {
   const cash = async () => (await h2.get('/portal/cash')).reserve, v = (await rec.get('/admin/cash')).vouchers;
