@@ -1,0 +1,15 @@
+**
+!contracts/v1/src
+!contracts/v1/script
+!devnet/package.json
+!devnet/package-lock.json
+!devnet/.npmrc
+!devnet/lib
+!devnet/scripts/deploy.mjs
+!devnet/contracts
+!apps/sto-app
+!deploy/production/scripts/init.mjs
+**/node_modules
+**/dist
+**/data
+**/.env

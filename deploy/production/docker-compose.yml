@@ -1,0 +1,141 @@
+# 正式环境,单台服务器。只有 proxy 对外开放 80 和 443,节点、数据库和后端都不对外。
+name: sto-production
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: 50m, max-file: "5" }
+
+x-besu: &besu
+  <<: *logging
+  image: ${BESU_IMAGE:-hyperledger/besu:26.12.1}
+  restart: unless-stopped
+  stop_grace_period: 60s
+  environment:
+    JAVA_OPTS: "-Xmx${BESU_HEAP:-1g}"
+  command:
+    - --data-path=/data
+    - --genesis-file=/config/genesis.json
+    - --node-private-key-file=/node/key
+    - --static-nodes-file=/config/static-nodes.json
+    - --discovery-enabled=false
+    - --p2p-host=0.0.0.0
+    - --p2p-port=30303
+    - --sync-mode=FULL
+    - --sync-min-peers=1
+    - --data-storage-format=FOREST
+    - --min-gas-price=0
+    - --target-gas-limit=60000000
+    - --tx-pool-enable-balance-check=false
+    - --engine-rpc-enabled=false
+    - --rpc-http-enabled
+    - --rpc-http-host=0.0.0.0
+    - --rpc-http-port=8545
+    - --rpc-http-api=ETH,NET,WEB3
+    - --host-allowlist=node1,node2,node3,node4
+
+x-app: &app
+  <<: *logging
+  image: sto-app:production
+  user: root
+  environment: &app-env
+    PRODUCTION: "1"
+    CHAIN_ID: ${CHAIN_ID:?}
+    RPC_URL: http://node1:8545
+    DEPLOYMENT_FILE: /deployment/production.json
+    DEPLOYMENTS_DIR: /deployment
+    LOCAL_KEYS_FILE: /secrets/roles.json
+    ROLE_KEYS_FILE: /secrets/roles.json
+    MASTER_KEY_FILE: /secrets/master.key
+    DATABASE_URL_FILE: /secrets/database_url
+    COMPANY_NAME: ${COMPANY_NAME:?}
+    SITE_NOTICE: ${SITE_NOTICE:-}
+    SHARE_NAME: ${SHARE_NAME:?}
+    SHARE_SYMBOL: ${SHARE_SYMBOL:?}
+    SECURE_COOKIE: "1"
+    HOST: 0.0.0.0
+    TZ: Asia/Shanghai
+
+services:
+  node1:
+    <<: *besu
+    volumes: ["./config:/config:ro", "./secrets/nodes/node1:/node:ro", "node1-data:/data"]
+    networks: { chain: { ipv4_address: 172.30.58.11 } }
+  node2:
+    <<: *besu
+    volumes: ["./config:/config:ro", "./secrets/nodes/node2:/node:ro", "node2-data:/data"]
+    networks: { chain: { ipv4_address: 172.30.58.12 } }
+  node3:
+    <<: *besu
+    volumes: ["./config:/config:ro", "./secrets/nodes/node3:/node:ro", "node3-data:/data"]
+    networks: { chain: { ipv4_address: 172.30.58.13 } }
+  node4:
+    <<: *besu
+    volumes: ["./config:/config:ro", "./secrets/nodes/node4:/node:ro", "node4-data:/data"]
+    networks: { chain: { ipv4_address: 172.30.58.14 } }
+
+  db:
+    <<: *logging
+    image: ${POSTGRES_IMAGE:-postgres:16}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sto
+      POSTGRES_DB: sto
+      POSTGRES_PASSWORD_FILE: /run/db_password
+    volumes: ["./secrets/db_password:/run/db_password:ro", "db-data:/var/lib/postgresql/data"]
+    networks: [db]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U sto -d sto"], interval: 5s, retries: 20 }
+
+  app:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: deploy/production/Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    volumes: ["./secrets/app:/secrets:ro", "./deployment:/deployment:ro"]
+    networks: [chain, db, web]
+    depends_on: { db: { condition: service_healthy }, node1: { condition: service_started } }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4600/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  # 一次性操作:部署合约、建立管理账户、补发密码。用 docker compose run 启动,平时不运行
+  tools:
+    <<: *app
+    profiles: [tools]
+    volumes: ["./secrets/app:/secrets", "./deployment:/deployment", "./:/work"]
+    networks: [chain, db]
+
+  proxy:
+    <<: *logging
+    image: ${CADDY_IMAGE:-caddy:2}
+    restart: unless-stopped
+    environment: { SITE_ADDRESS: "${SITE_ADDRESS:?}" }
+    ports: ["80:80", "443:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data", "caddy-config:/config"]
+    networks: [web]
+    depends_on: [app]
+
+networks:
+  chain:
+    internal: true
+    ipam: { config: [{ subnet: 172.30.58.0/24 }] }
+  db: { internal: true }
+  web: {}
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:
+  node4-data:
+  db-data:
+  caddy-data:
+  caddy-config:

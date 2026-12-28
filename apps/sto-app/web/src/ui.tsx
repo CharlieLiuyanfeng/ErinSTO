@@ -182,37 +182,63 @@ export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; 
   const go = (p: string) => { setMenu(false); location.hash = p; window.scrollTo(0, 0); };
   if (me === undefined) return <main className="pad"><p className="empty">正在读取</p></main>;
   if (!me) return <div className={side}><Login side={side} title={title} done={(u) => { setMenu(false); setMe(u); }} /><Toast /></div>;
+  if (me.first) return <div className={side}><FirstLogin me={me} title={title} done={() => getJson('/me').then(setMe)} out={() => postJson('/logout', {}).finally(() => setMe(null))} /><Toast /></div>;
   const ts = tabs(me), cur = ts.some(([k]) => k === page) ? page : ts[0][0];
   const who = <div className="who">{me.displayName}<button className="link" onClick={() => postJson('/logout', {}).finally(() => setMe(null))}>退出</button></div>;
-  return <div className={side}><header ref={head} className={'head ' + (side === 'admin' ? 'dark' : '')}><div className="pad"><div className="hrow"><div className="brand"><b>{title}</b><span>{CHAIN_NAME} 链 · 本地测试环境，数据均为虚构</span></div>
+  return <div className={side}><header ref={head} className={'head ' + (side === 'admin' ? 'dark' : '')}><div className="pad"><div className="hrow"><div className="brand"><b>{title}</b><span>{CHAIN_NAME} 链{me.notice && ` · ${me.notice}`}</span></div>
     {who}{side === 'portal' && <button ref={menuBtn} type="button" className="b sm ghost menu" aria-expanded={menu} aria-controls="pages" onClick={() => setMenu(!menu)}>{menu ? '收起' : '菜单'}</button>}</div>
     <div id="pages" className={'pages' + (menu ? ' open' : '')}><nav className="tabs" aria-label="页面">{ts.map(([k, t]) => <button key={k} className="tab" aria-current={k === cur ? 'page' : undefined} onClick={() => go(k)}>{t}</button>)}</nav>{menu && who}</div></div></header>
     <main className="pad">{pages(cur, me, go)}</main><Toast /></div>;
 }
 function Login({ side, title, done }: { side: string; title: string; done: (u: any) => void }) {
-  const [mode, setMode] = useState<'login' | 'register' | 'activate'>('login'), [live, setLive] = useState(true), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'login' | 'register' | 'activate'>('login'), [live, setLive] = useState(true), [notice, setNotice] = useState(''), [totp, setTotp] = useState(false), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const isNew = mode !== 'login';
   // 启用前现有股东用激活码开通，启用后新投资人才能注册
-  useEffect(() => { if (side === 'portal') getJson('/status').then((s) => setLive(s.live), () => {}); }, [side]);
+  useEffect(() => { getJson('/status').then((s) => { setLive(s.live); setNotice(s.notice); }, () => {}); }, []);
   // 验证码：undefined 表示还不需要，null 表示正在取图或没取到
   const [cap, setCap] = useState<{ id: string; image: string } | null | undefined>(undefined);
   const renew = async () => { setV((o: any) => ({ ...o, captcha: '' })); setCap(null); try { setCap(await getJson('/captcha')); } catch (e: any) { setErr(e.message); } };
   const go = async (e: FormEvent) => {
     e.preventDefault(); if (busy) return; setBusy(true); setErr('');
-    try { if (isNew) { await postJson('/' + mode, v); setMode('login'); } await postJson('/login', { username: v.username, password: v.password, side, captchaId: cap?.id, captcha: v.captcha }); done(await getJson('/me')); } catch (e: any) { setErr(e.message); if (e.captcha || cap !== undefined) await renew(); } finally { setBusy(false); }
+    try { if (isNew) { await postJson('/' + mode, v); setMode('login'); } await postJson('/login', { username: v.username, password: v.password, side, captchaId: cap?.id, captcha: v.captcha, totp: v.totp }); done(await getJson('/me')); } catch (e: any) { if (e.code === 'BAD_TOTP') setV((o: any) => ({ ...o, totp: '' })); if (e.code === 'TOTP_REQUIRED' && !totp) setTotp(true); else setErr(e.message); if (e.captcha || cap !== undefined) await renew(); } finally { setBusy(false); }
   };
   const F = (f: FieldDef) => <Field f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />;
-  return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{mode === 'register' ? '注册后填写准入申请，由合规官审核。' : mode === 'activate' ? '供现有股东开通账户。激活码由公司合规官提供，只能使用一次。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p><p className="mute">运行在 {CHAIN_NAME} 链上 · 本地测试环境</p>
+  return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{mode === 'register' ? '注册后填写准入申请，由合规官审核。' : mode === 'activate' ? '供现有股东开通账户。激活码由公司合规官提供，只能使用一次。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p><p className="mute">运行在 {CHAIN_NAME} 链上{notice && ` · ${notice}`}</p>
     {mode === 'activate' && <>{F({ name: 'code', label: '激活码', hint: '16 位，不分大小写，可以不填横线' })}{F({ name: 'idTail', label: '证件号码后四位', hint: '企业股东填统一社会信用代码的后四位' })}</>}
     {F({ name: 'username', label: '用户名', hint: mode === 'activate' ? '自己设定，3 至 40 位字母或数字' : undefined })}{F({ name: 'password', label: '登录密码', type: 'password', hint: isNew ? '至少 8 位' : undefined })}
     {isNew && F({ name: 'pin', label: '交易密码', type: 'pin', hint: '6 位数字，每次签名时使用' })}
     {mode === 'activate' && F({ name: 'noProxy', label: '我确认不存在未披露的代持', type: 'check' })}
+    {!isNew && totp && <CodeField focus v={v.totp} set={(x) => setV((o: any) => ({ ...o, totp: x }))} />}
     {!isNew && cap !== undefined && <div className="captcha"><label className="field"><span>图形验证码</span>
       <input inputMode="numeric" maxLength={4} autoComplete="off" required placeholder="图中 4 位数字" value={v.captcha ?? ''} onChange={(e) => setV((o: any) => ({ ...o, captcha: e.target.value }))} /></label>
       <button type="button" onClick={renew} aria-label="换一张验证码">{cap ? <img src={cap.image} alt="图形验证码，内容为 4 位数字" width={140} height={48} /> : '点击重新获取'}</button><small>看不清时点图片换一张</small></div>}
     {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy}>{mode === 'register' ? '注册并登录' : mode === 'activate' ? '开通并登录' : '登录'}</button>
     {side === 'portal' && <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={() => { setMode(isNew ? 'login' : live ? 'register' : 'activate'); setErr(''); }}>{isNew ? '已有账户，去登录' : live ? '新投资人注册' : '用激活码开通账户'}</button></p>}</form>
     {side === 'portal' && <footer className="icp"><a href={ICP_URL} target="_blank" rel="noopener noreferrer">{ICP_NUMBER}</a></footer>}</div>;
+}
+const CodeField = ({ v, set, focus }: { v?: string; set: (v: string) => void; focus?: boolean }) => <label className="field"><span>动态验证码</span>
+  <input inputMode="numeric" maxLength={6} autoComplete="one-time-code" autoFocus={focus} required value={v ?? ''} onChange={(e) => set(digits(e.target.value))} /><small>手机验证器上的 6 位数字，每 30 秒更换</small></label>;
+/** 用一次性密码首次登录：设自己的密码和交易密码，管理人员还要绑定手机验证器 */
+function FirstLogin({ me, title, done, out }: { me: any; title: string; done: () => void; out: () => void }) {
+  const [info, setInfo] = useState<any>(null), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false), staff = me.role !== 'shareholder';
+  useEffect(() => { getJson('/me/first').then(setInfo, (e) => setErr(e.message)); }, []);
+  const go = async (e: FormEvent) => {
+    e.preventDefault(); if (busy) return;
+    if (v.password !== v.again) return setErr('两次输入的登录密码不一致');
+    if (v.pin !== v.pin2) return setErr('两次输入的交易密码不一致');
+    setBusy(true); setErr('');
+    try { await postJson('/me/first', { password: v.password, pin: v.pin, code: v.code }); toast('账户已开通'); done(); } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
+  const F = (f: FieldDef) => <Field f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />;
+  return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{me.displayName}，请先设置自己的密码，完成后才能使用。</p>
+    {F({ name: 'password', label: '新登录密码', type: 'password', hint: `至少 ${staff ? 12 : 8} 位` })}{F({ name: 'again', label: '再输一次登录密码', type: 'password' })}
+    {F({ name: 'pin', label: '新交易密码', type: 'pin', hint: '6 位数字，每次签名时使用，不要用连续或相同的数字' })}{F({ name: 'pin2', label: '再输一次交易密码', type: 'pin' })}
+    {info?.totp && <><h2>绑定手机验证器</h2><p>用手机上的验证器扫描二维码，再填写显示的 6 位数字。以后每次登录都要用到。</p>
+      <img className="qr" src={info.totp.qr} alt="验证器二维码，不能扫描时请手工输入下方密钥" width={200} height={200} />
+      <p className="mute">不能扫描时，手工输入密钥：<br /><code className="secret">{info.totp.secret.match(/.{4}/g).join(' ')}</code></p>
+      <CodeField v={v.code} set={(x) => setV((o: any) => ({ ...o, code: x }))} /></>}
+    {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy || !info}>{busy ? '处理中' : '完成开通'}</button>
+    <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={out}>退出</button></p></form></div>;
 }
 export function Secrets() {
   return <Act kind="ghost" label="修改密码" title="修改密码" url="/me/secrets" pin={false} fields={[{ name: 'current', label: '当前登录密码', type: 'password' }, { name: 'password', label: '新登录密码', type: 'password', optional: true }, { name: 'pin', label: '新交易密码', type: 'pin', optional: true }]} done="密码已修改" />;
