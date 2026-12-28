@@ -253,7 +253,8 @@ await test('限制资格:与冻结一样须审计机构复核,恢复正常立即
   const inv = await investor('示例股东04'), ev = await comp.doc('资格.txt', '虚构'), status = async () => (await investor('示例股东04')).chainStatus;
   await refused(comp.post(`/admin/investors/${inv.id}/status`, { status: '2' }), 'BAD_REQUEST');
   const c = await comp.post(`/admin/investors/${inv.id}/status`, { status: '2', evidenceHash: ev }); assert.equal(await status(), 1);
-  await review(c.caseId); assert.equal(await status(), 2); await refused(sell(h4, '1', plainPrice((await market()).price.minPrice)), 'TransferRejected');
+  const id = await sell(h4, '10', plainPrice((await market()).price.minPrice)); assert.equal((await order(id)).status, 'open');
+  await review(c.caseId); assert.equal(await status(), 2); assert.equal((await order(id)).status, 'cancelled'); await refused(sell(h4, '1', plainPrice((await market()).price.minPrice)), 'TransferRejected');
   await comp.post(`/admin/investors/${inv.id}/status`, { status: '1' }); assert.equal(await status(), 1);
 });
 await test('KYC:延长立即生效,提前到期日须审计机构复核', async () => {
@@ -302,8 +303,17 @@ await test('净值更新:双人复核,公示期暂停成交,生效后区间改�
   await until('新净值生效', async () => { const m = await market(); return m.navState === 1 && m.price.navPerToken === '12000000'; }); assert.equal((await market()).price.minPrice, '840');
   assert.ok((await h2.req('GET', '/docs/' + h)).text.includes('虚构报告二'));
 });
-await test('浮动区间:多签改为 5% 后按新区间校验', async () => { assert.equal((await market()).maxBandBps, 5000); for (const bps of [0, 5001, 1.5]) await refused(dir[0].post('/admin/proposals', { kind: 'band', bps }), 'BAD_REQUEST'); await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand'); });
-await test('暂停:合规官可暂停,恢复须多签', async () => { await comp.post('/admin/trading/pause', { reason: '演练' }); await refused(sell(h2, '1', plainPrice((await market()).price.minPrice)), /Paus/); await govern({ kind: 'resumeTrading' }); await h2.post(`/portal/orders/${await sell(h2, '1', plainPrice((await market()).price.minPrice))}/cancel`); });
+await test('浮动区间:多签改为 5% 后按新区间校验', async () => { assert.equal((await market()).maxBandBps, 5000); for (const bps of [0, 5001, 1.5]) await refused(dir[0].post('/admin/proposals', { kind: 'band', bps }), 'BAD_REQUEST'); await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand');
+  // 放宽至少等 48 小时(本地链的公示期只有几秒),生效前可由多签撤销
+  await refused(dir[0].post('/admin/proposals', { kind: 'bandCancel' }), 'CLOSED'); await govern({ kind: 'band', bps: 3000 });
+  const m = await market(); assert.equal(m.bandBps, 500); assert.equal(m.scheduled.band.bps, 3000); assert.ok(m.scheduled.band.at - m.now > 47 * 3600); assert.equal((await h2.get('/portal/nav')).market.scheduled.band.bps, 3000);
+  await govern({ kind: 'bandCancel' }); assert.equal((await market()).scheduled.band, null); assert.equal((await market()).bandBps, 500);
+});
+await test('暂停:合规官可暂停,恢复须多签,期间挂单停止计时', async () => {
+  const id = await sell(h2, '1', plainPrice((await market()).price.minPrice)), end = (await order(id)).expiresAt;
+  await comp.post('/admin/trading/pause', { reason: '演练' }); await refused(sell(h2, '1', plainPrice((await market()).price.minPrice)), /Paus/); await govern({ kind: 'resumeTrading' });
+  const later = (await order(id)).expiresAt; assert.ok(later > end); assert.equal((await order(id)).status, 'open'); await h2.post(`/portal/orders/${id}/cancel`);
+  await h2.post(`/portal/orders/${await sell(h2, '1', plainPrice((await market()).price.minPrice))}/cancel`); });
 await test('资金保障:股东能看到凭证总量和最近对账,看不到公司余额和他人数据', async () => {
   const cash = async () => (await h2.get('/portal/cash')).reserve, v = (await rec.get('/admin/cash')).vouchers;
   const r0 = await cash(); assert.equal(r0.vouchers, v); assert.deepEqual(Object.keys(r0).sort(), ['last', 'vouchers']); assert.equal(r0.last, null);

@@ -60,7 +60,7 @@ interface IShareToken is IERC20Metadata {
     function split(uint256 factor, bytes32 resolutionHash) external;
     /// @dev GOVERNANCE。当前人数 <= newMax <= ABSOLUTE_MAX_HOLDERS
     function setMaxHolders(uint256 newMax) external;
-    /// @dev COMPLIANCE 或 GOVERNANCE 可暂停
+    /// @dev GOVERNANCE。合规官要暂停交易用 IShareExchange.pauseTrading
     function pause() external;
     /// @dev 仅 GOVERNANCE
     function unpause() external;

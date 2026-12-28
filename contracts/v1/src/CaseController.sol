@@ -88,6 +88,8 @@ contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
             (bytes32 investorId, IIdentityRegistry.InvestorStatus status) =
                 abi.decode(c.payload, (bytes32, IIdentityRegistry.InvestorStatus));
             _requireRestriction(investorId, status);
+            // 不能再卖出的,挂单已无法交割:先撤单,退回其他股东的认购款。移出白名单的仍可卖出,保留卖单
+            if (status != IIdentityRegistry.InvestorStatus.Revoked) exchange.cancelAllOf(investorId);
             registry.setInvestorStatus(investorId, status);
         }
     }

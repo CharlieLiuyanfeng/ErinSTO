@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {ICaseController} from "../src/interfaces/ICaseController.sol";
 import {ICashVoucher} from "../src/interfaces/ICashVoucher.sol";
 import {IDividendDistributor} from "../src/interfaces/IDividendDistributor.sol";
+import {IIdentityRegistry} from "../src/interfaces/IIdentityRegistry.sol";
 import {INavOracle} from "../src/interfaces/INavOracle.sol";
 import {IShareExchange} from "../src/interfaces/IShareExchange.sol";
 import {IShareToken} from "../src/interfaces/IShareToken.sol";
@@ -21,6 +22,7 @@ contract Handler is Base {
     bool public frozenTraded;
     bool public frozeWithoutReview;
     bool public cashLeak;
+    bool public ordersLeft; // 限制卖出后仍留有挂单
     bool public unsignedIssue; // 没有认购人本人签名却扣款成功
     mapping(address wallet => uint256) private _keys;
     mapping(uint256 orderId => bool) public wasOut;
@@ -133,6 +135,9 @@ contract Handler is Base {
 
     /// @dev 多数情况下先结束公示、完成除息、更新过期净值,否则大半挂单都因市场关闭而失败
     function _reopenMarket() private {
+        if (exchange.tradingPaused()) {
+            _run("resume", p.governance, address(exchange), abi.encodeCall(exchange.resumeTrading, ()), false);
+        }
         if (oracle.state() == INavOracle.NavState.AwaitingExDividend) {
             for (uint256 x = distributor.distributionCount(); x != 0; --x) {
                 bytes memory data = abi.encodeCall(distributor.finalizeSnapshot, (x));
@@ -277,6 +282,29 @@ contract Handler is Base {
 
     function toggleRofr(bool on) external {
         _run("rofr", p.governance, address(exchange), abi.encodeCall(exchange.setRofrConfig, (on, 2 days)), false);
+    }
+
+    function pauseTrading(uint256 dt) external {
+        _run("pause", p.compliance, address(exchange), abi.encodeCall(exchange.pauseTrading, ()), false);
+        skip(bound(dt, 1 hours, 3 days));
+    }
+
+    /// @dev 限制后多数随即恢复,否则可参与的人越来越少
+    function restrict(uint256 a, uint256 status) external {
+        bytes32 investor = id(1 + a % PEOPLE);
+        IIdentityRegistry.InvestorStatus s = IIdentityRegistry.InvestorStatus(bound(status, 2, 4));
+        bytes memory data = abi.encodeCall(cases.proposeRestrictStatus, (investor, s, WHY));
+        (bool ok, bytes memory ret) = _run("proposeRestrict", p.compliance, address(cases), data, false);
+        if (ok) {
+            data = abi.encodeCall(cases.approveReview, (abi.decode(ret, (bytes32))));
+            (ok,) = _run("restrict", c.auditor, address(cases), data, false);
+            if (ok && s != IIdentityRegistry.InvestorStatus.Revoked && exchange.activeOrdersOf(investor).length != 0) {
+                ordersLeft = true;
+            }
+        }
+        if (a % 8 != 0) {
+            _run("restore", p.compliance, address(cases), abi.encodeCall(cases.restoreStatus, (investor)), false);
+        }
     }
 
     // ---- NAV
@@ -567,7 +595,9 @@ contract InvariantsTest is Test {
     function setUp() public {
         h = new Handler();
         d = h.deployed();
-        bytes4[] memory s = new bytes4[](22);
+        bytes4[] memory s = new bytes4[](24);
+        s[22] = Handler.pauseTrading.selector;
+        s[23] = Handler.restrict.selector;
         s[0] = s[1] = s[2] = Handler.createOrder.selector;
         s[3] = s[4] = s[5] = Handler.fillOrder.selector;
         s[6] = Handler.fillOrderAgain.selector;
@@ -663,6 +693,7 @@ contract InvariantsTest is Test {
         assertEq(sum, d.voucher.totalVouchers());
         assertFalse(h.cashLeak());
         assertFalse(h.unsignedIssue());
+        assertFalse(h.ordersLeft());
     }
 
     /// @dev 买单剩余部分,或响应买单后仍在通知期的卖单,都锁着买方资金
@@ -706,7 +737,9 @@ contract InvariantsTest is Test {
     }
 
     function afterInvariant() public {
-        string[22] memory names = [
+        string[24] memory names = [
+            "pause",
+            "restrict",
             "issue",
             "create",
             "fill",

@@ -151,7 +151,8 @@ library StoDeployment {
             StoRoles.GOVERNANCE,
             _three(ShareToken.genesisMint.selector, ShareToken.setMaxHolders.selector, ShareToken.unpause.selector)
         );
-        _allow(m, t, StoRoles.GUARDIAN, _one(ShareToken.pause.selector));
+        // 合规官要暂停交易用 pauseTrading,挂单会顺延。暂停代币不顺延,只由治理使用
+        _allow(m, t, StoRoles.GOVERNANCE, _one(ShareToken.pause.selector));
         _allow(
             m,
             t,
@@ -190,6 +191,7 @@ library StoDeployment {
             StoRoles.GOVERNANCE,
             _three(NavOracle.scheduleBand.selector, NavOracle.setAuditor.selector, NavOracle.setTiming.selector)
         );
+        _allow(m, t, StoRoles.GOVERNANCE, _one(NavOracle.cancelScheduled.selector));
         _allow(m, t, StoRoles.NAV_ADJUSTER, _one(NavOracle.applyAdjustment.selector));
         _allow(m, t, StoRoles.DISTRIBUTOR, _one(NavOracle.scheduleExDividend.selector));
 

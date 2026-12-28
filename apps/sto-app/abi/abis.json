@@ -6071,6 +6071,31 @@
   },
   {
    "type": "event",
+   "name": "AuditorScheduled",
+   "inputs": [
+    {
+     "name": "oldAuditor",
+     "type": "address",
+     "indexed": true,
+     "internalType": "address"
+    },
+    {
+     "name": "newAuditor",
+     "type": "address",
+     "indexed": true,
+     "internalType": "address"
+    },
+    {
+     "name": "effectiveAt",
+     "type": "uint64",
+     "indexed": false,
+     "internalType": "uint64"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
    "name": "AuthorityUpdated",
    "inputs": [
     {
@@ -6245,6 +6270,25 @@
   },
   {
    "type": "event",
+   "name": "ScheduledChangeCancelled",
+   "inputs": [
+    {
+     "name": "change",
+     "type": "uint8",
+     "indexed": true,
+     "internalType": "enum INavOracle.ScheduledChange"
+    },
+    {
+     "name": "by",
+     "type": "address",
+     "indexed": true,
+     "internalType": "address"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
    "name": "TimingChanged",
    "inputs": [
     {
@@ -6255,6 +6299,31 @@
     },
     {
      "name": "validityPeriod",
+     "type": "uint64",
+     "indexed": false,
+     "internalType": "uint64"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "TimingScheduled",
+   "inputs": [
+    {
+     "name": "noticePeriod",
+     "type": "uint64",
+     "indexed": false,
+     "internalType": "uint64"
+    },
+    {
+     "name": "validityPeriod",
+     "type": "uint64",
+     "indexed": false,
+     "internalType": "uint64"
+    },
+    {
+     "name": "effectiveAt",
      "type": "uint64",
      "indexed": false,
      "internalType": "uint64"
@@ -6350,6 +6419,17 @@
      "name": "navId",
      "type": "uint256",
      "internalType": "uint256"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "NothingScheduled",
+   "inputs": [
+    {
+     "name": "change",
+     "type": "uint8",
+     "internalType": "enum INavOracle.ScheduledChange"
     }
    ]
   },
@@ -6455,6 +6535,91 @@
    "type": "error",
    "name": "ZeroValue",
    "inputs": []
+  },
+  {
+   "type": "function",
+   "name": "CHANGE_DELAY",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "cancelScheduled",
+   "inputs": [
+    {
+     "name": "change",
+     "type": "uint8",
+     "internalType": "enum INavOracle.ScheduledChange"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "scheduledAuditor",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "newAuditor",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "effectiveAt",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "scheduledBand",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "newBps",
+     "type": "uint16",
+     "internalType": "uint16"
+    },
+    {
+     "name": "effectiveAt",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "scheduledTiming",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "noticePeriod",
+     "type": "uint64",
+     "internalType": "uint64"
+    },
+    {
+     "name": "validityPeriod",
+     "type": "uint64",
+     "internalType": "uint64"
+    },
+    {
+     "name": "effectiveAt",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
   }
  ],
  "ShareExchange": [
@@ -6541,6 +6706,19 @@
   {
    "type": "function",
    "name": "MAX_OPEN_DURATION",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "MAX_PAUSE_EXTENSION",
    "inputs": [],
    "outputs": [
     {
@@ -6751,7 +6929,7 @@
    ],
    "outputs": [
     {
-     "name": "",
+     "name": "o",
      "type": "tuple",
      "internalType": "struct IShareExchange.Order",
      "components": [

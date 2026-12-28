@@ -163,6 +163,142 @@ contract NavOracleTest is Market {
         _fill(2, top, 1); // 放宽再收回,没有越过界的挂单仍有效
     }
 
+    /// 放宽区间至少等 48 小时,即使公示期更短;收窄仍按公示期
+    function test_wideningBandTakes48Hours() public {
+        vm.startPrank(p.governance);
+        oracle.scheduleBand(1001);
+        (uint16 bps, uint64 at) = oracle.scheduledBand();
+        assertEq(bps, 1001);
+        assertEq(at, block.timestamp + 48 hours);
+        skip(48 hours - 1);
+        assertEq(oracle.bandBps(), 1000);
+        skip(1);
+        assertEq(oracle.bandBps(), 1001);
+        (bps, at) = oracle.scheduledBand();
+        assertEq(uint256(bps) + at, 0);
+        oracle.scheduleBand(999);
+        (, at) = oracle.scheduledBand();
+        assertEq(at, block.timestamp + 24 hours);
+
+        oracle.setTiming(72 hours, 180 days);
+        skip(48 hours);
+        oracle.scheduleBand(2000);
+        (, at) = oracle.scheduledBand();
+        assertEq(at, block.timestamp + 72 hours); // 公示期更长时按公示期
+    }
+
+    /// 改公示期、换审计签名人后立即放宽区间,不能跳过等待
+    function test_governanceCannotSkipTheDelay() public {
+        vm.startPrank(p.governance);
+        oracle.setTiming(0, 180 days);
+        oracle.setAuditor(outsider);
+        oracle.scheduleBand(5000);
+        vm.stopPrank();
+        (uint64 notice,) = oracle.timing();
+        assertEq(notice, 24 hours);
+        assertEq(oracle.auditor(), c.auditor);
+        vm.expectRevert(abi.encodeWithSelector(INavOracle.PriceOutOfBand.selector, 1500, 900, 1100));
+        oracle.requirePriceInBand(1500);
+        skip(48 hours);
+        (notice,) = oracle.timing(); // 没有人调用 sync 也按时生效
+        assertEq(notice, 0);
+        assertEq(oracle.auditor(), outsider);
+        vm.prank(p.governance);
+        oracle.scheduleBand(4999); // 收窄,公示期为 0
+        assertEq(oracle.bandBps(), 4999);
+        vm.prank(p.governance);
+        oracle.scheduleBand(5000);
+        assertEq(oracle.bandBps(), 4999); // 放宽仍要等
+    }
+
+    function test_auditorChangeSwitchesSignerAfterDelay() public {
+        (address next, uint256 key) = makeAddrAndKey("newAuditor");
+        vm.prank(p.governance);
+        oracle.setAuditor(next);
+        (address pending, uint64 at) = oracle.scheduledAuditor();
+        assertEq(pending, next);
+        assertEq(at, block.timestamp + 48 hours);
+        uint256 old = auditorKey;
+        INavOracle.NavReport memory r = _report(NAV_TOTAL);
+        auditorKey = key;
+        bytes memory sig = _sign(r);
+        vm.prank(p.navSubmitter);
+        vm.expectRevert(INavOracle.InvalidAuditorSignature.selector);
+        oracle.submitNav(r, sig);
+        auditorKey = old;
+        uint256 navId = _submit(r); // 等待期内原签名人仍有效
+        vm.prank(p.navReviewer);
+        oracle.reviewNav(navId, false);
+
+        skip(48 hours);
+        r = _report(NAV_TOTAL);
+        sig = _sign(r);
+        vm.prank(p.navSubmitter);
+        vm.expectRevert(INavOracle.InvalidAuditorSignature.selector);
+        oracle.submitNav(r, sig);
+        auditorKey = key;
+        _submit(r);
+        (pending, at) = oracle.scheduledAuditor();
+        assertEq(pending, address(0));
+        assertEq(at, 0);
+    }
+
+    function test_scheduledChangesCanBeCancelledByGovernanceOnly() public {
+        for (uint8 i; i < 3; ++i) {
+            INavOracle.ScheduledChange change = INavOracle.ScheduledChange(i);
+            vm.startPrank(p.governance);
+            vm.expectRevert(abi.encodeWithSelector(INavOracle.NothingScheduled.selector, change));
+            oracle.cancelScheduled(change);
+            oracle.scheduleBand(5000);
+            oracle.setTiming(0, 1 days);
+            oracle.setAuditor(outsider);
+            vm.stopPrank();
+            _expectUnauthorized(p.compliance);
+            vm.prank(p.compliance);
+            oracle.cancelScheduled(change);
+            skip(48 hours - 1);
+            vm.startPrank(p.governance);
+            oracle.cancelScheduled(INavOracle.ScheduledChange.Band);
+            oracle.cancelScheduled(INavOracle.ScheduledChange.Timing);
+            oracle.cancelScheduled(INavOracle.ScheduledChange.Auditor);
+            vm.stopPrank();
+            skip(1);
+            (uint64 notice, uint64 validity) = oracle.timing();
+            assertEq(oracle.bandBps(), 1000);
+            assertEq(notice, 24 hours);
+            assertEq(validity, 180 days);
+            assertEq(oracle.auditor(), c.auditor);
+        }
+        // 到期后不能追溯撤销
+        vm.startPrank(p.governance);
+        oracle.setAuditor(outsider);
+        skip(48 hours);
+        vm.expectRevert(
+            abi.encodeWithSelector(INavOracle.NothingScheduled.selector, INavOracle.ScheduledChange.Auditor)
+        );
+        oracle.cancelScheduled(INavOracle.ScheduledChange.Auditor);
+        assertEq(oracle.auditor(), outsider);
+    }
+
+    /// 有效期在复核时定下;之后的更改到期,不改变已复核的净值,是否调用 sync 结果都一样
+    function test_validityFixedAtReview() public {
+        vm.prank(p.governance);
+        oracle.setTiming(24 hours, 10 days);
+        skip(36 hours);
+        _approveNav(_submit(_report(NAV_TOTAL)));
+        uint256 effective = block.timestamp + 24 hours;
+        skip(12 hours);
+        uint256 snap = vm.snapshotState();
+        skip(12 hours);
+        assertEq(_current().expiresAt, effective + 180 days);
+        vm.revertToState(snap);
+        oracle.sync(); // 只落库新的有效期
+        skip(12 hours);
+        assertEq(_current().expiresAt, effective + 180 days);
+        _publishNav(NAV_TOTAL);
+        assertEq(_current().expiresAt, block.timestamp + 10 days);
+    }
+
     function test_TC_P20_tradesDoNotMoveNav() public {
         _fill(2, _order(1, 1, 1100), 1);
         assertEq(_current().navPerToken, 10_000_000);

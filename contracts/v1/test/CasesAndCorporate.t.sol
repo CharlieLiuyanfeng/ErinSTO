@@ -379,6 +379,49 @@ contract CaseControllerTest is Market {
         assertTrue(token.isInvestorFrozen(id(1))); // 恢复资格不等于解冻
     }
 
+    /// 限制卖出时撤单并退回其他股东的认购款;移出白名单的仍可卖出,卖单保留
+    function test_restrictStatusCancelsOrders() public {
+        _enableRofr();
+        uint256 a = _order(1, 10, PAR);
+        uint256 b = _order(3, 10, PAR);
+        uint256 e = _order(4, 10, PAR);
+        uint256 cash = voucher.availableOf(id(2));
+        vm.startPrank(w(2));
+        exchange.subscribeRofr(a, 10);
+        exchange.subscribeRofr(b, 10);
+        exchange.subscribeRofr(e, 10);
+        vm.stopPrank();
+        _restrict(1, IIdentityRegistry.InvestorStatus.Suspended);
+        _restrict(3, IIdentityRegistry.InvestorStatus.Estate);
+        assertEq(uint8(exchange.orderStatus(a)), uint8(IShareExchange.OrderStatus.Cancelled));
+        assertEq(uint8(exchange.orderStatus(b)), uint8(IShareExchange.OrderStatus.Cancelled));
+        assertEq(voucher.availableOf(id(2)), cash - 10 * PAR);
+        (uint256 locked,,) = token.encumbrancesOf(w(1));
+        assertEq(locked, 0);
+
+        _restrict(4, IIdentityRegistry.InvestorStatus.Revoked);
+        skip(7 days);
+        exchange.allocateRofr(e);
+        assertEq(uint8(exchange.orderStatus(e)), uint8(IShareExchange.OrderStatus.Filled));
+    }
+
+    /// 被限制的人自己的认购也一并撤销,不影响同一挂单的其他认购者
+    function test_restrictStatusReleasesOwnSubscription() public {
+        _enableRofr();
+        uint256 o = _order(1, 10, PAR);
+        uint256 cash = voucher.availableOf(id(2));
+        vm.prank(w(2));
+        exchange.subscribeRofr(o, 10);
+        vm.prank(w(3));
+        exchange.subscribeRofr(o, 10);
+        _restrict(2, IIdentityRegistry.InvestorStatus.Suspended);
+        assertEq(voucher.availableOf(id(2)), cash);
+        skip(7 days);
+        uint256 held = token.balanceOf(w(3));
+        exchange.allocateRofr(o);
+        assertEq(token.balanceOf(w(3)), held + 10);
+    }
+
     /// 冻结要在一个区块内完成:最坏情况是卖方挂满 20 张单、每张都有 49 人认购
     function test_gas_freezeWorstCase() public {
         _enableRofr();

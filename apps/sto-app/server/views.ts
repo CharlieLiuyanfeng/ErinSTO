@@ -22,16 +22,23 @@ export async function walletMap(): Promise<Map<string, Hex>> {
 }
 
 export async function market() {
-  const [state, version, paused, holderCount, maxHolders, supply, now, rofr, halted, bandBps, timing, tokenPaused, currency, reduceNotice, maxBandBps] = await Promise.all([
+  const [state, version, paused, holderCount, maxHolders, supply, now, rofr, halted, bandBps, timing, tokenPaused, currency, reduceNotice, maxBandBps, nextBand, nextTiming, nextAuditor] = await Promise.all([
     read<number>('NavOracle', 'state'), read<bigint>('NavOracle', 'currentVersion'), read<boolean>('ShareExchange', 'tradingPaused'),
     read<bigint>('ShareToken', 'holderCount'), read<bigint>('ShareToken', 'maxHolders'), read<bigint>('ShareToken', 'totalSupply'), nowOnChain(),
     read<[boolean, bigint]>('ShareExchange', 'rofrConfig'), read<boolean>('CashVoucher', 'halted'), read<number>('NavOracle', 'bandBps'),
-    read<[bigint, bigint]>('NavOracle', 'timing'), read<boolean>('ShareToken', 'paused').catch(() => false), read<Hex>('CashVoucher', 'currencyCode'), reductionNotice(), read<number>('NavOracle', 'MAX_BAND_BPS')]);
+    read<[bigint, bigint]>('NavOracle', 'timing'), read<boolean>('ShareToken', 'paused').catch(() => false), read<Hex>('CashVoucher', 'currencyCode'), reductionNotice(), read<number>('NavOracle', 'MAX_BAND_BPS'),
+    read<[number, bigint]>('NavOracle', 'scheduledBand'), read<[bigint, bigint, bigint]>('NavOracle', 'scheduledTiming'), read<[Hex, bigint]>('NavOracle', 'scheduledAuditor')]);
   const v = version > 0n ? await read('NavOracle', 'getVersion', [version]) : null;
   return {
     navState: Number(state), version: version.toString(), price: v && { navId: v.navId, navPerToken: v.navPerToken, minPrice: v.minPrice, maxPrice: v.maxPrice, bandBps: v.bandBps, startedAt: Number(v.startedAt), expiresAt: Number(v.expiresAt) },
     paused, tokenPaused, halted, holderCount: Number(holderCount), maxHolders: Number(maxHolders), supply, now, bandBps: Number(bandBps), maxBandBps: Number(maxBandBps),
     rofr: { enabled: rofr[0], noticePeriod: Number(rofr[1]) }, reduceNotice, timing: { notice: Number(timing[0]), validity: Number(timing[1]) },
+    // 治理已批准、等待生效的更改，向全体股东公开
+    scheduled: {
+      band: nextBand[1] ? { bps: Number(nextBand[0]), at: Number(nextBand[1]) } : null,
+      timing: nextTiming[2] ? { notice: Number(nextTiming[0]), validity: Number(nextTiming[1]), at: Number(nextTiming[2]) } : null,
+      auditor: nextAuditor[1] ? { address: nextAuditor[0], at: Number(nextAuditor[1]) } : null,
+    },
     currency: Buffer.from(currency.slice(2), 'hex').toString('ascii').replace(/\0/g, ''),
     tradable: Number(state) === 1 && !paused && !tokenPaused && !halted, chainId: dep.chainId,
   };
@@ -83,11 +90,11 @@ export const minCutoff = async (): Promise<number> => Number((await one("SELECT 
 export async function navHistory() {
   const [vs, reports] = await Promise.all([events('NavOracle', 'PriceVersionCreated'),
     q('SELECT r.id,r.period,r.report_hash,r.cutoff_at,r.effective_at,r.nav_total,r.status,r.nav_id,r.auditor_sig IS NOT NULL AS signed,d.name AS file FROM nav_reports r JOIN documents d ON d.hash=r.report_hash ORDER BY r.id DESC')]);
-  const [subs, revs, bands] = await Promise.all([events('NavOracle', 'NavSubmitted'), events('NavOracle', 'NavReviewed'), events('NavOracle', 'BandScheduled')]);
+  const [subs, revs] = await Promise.all([events('NavOracle', 'NavSubmitted'), events('NavOracle', 'NavReviewed')]);
   return {
     versions: vs.map((e) => ({ ...e.args, ts: e.ts })).reverse(),
     reports: reports.map((r): Row => ({ ...r, cutoff_at: Number(r.cutoff_at), effective_at: Number(revs.findLast((e) => e.args.navId === r.nav_id)?.args.effectiveAt ?? r.effective_at) })),
-    chainNavs: subs.map((e) => ({ ...e.args, ts: e.ts })), bands: bands.map((e) => ({ ...e.args, ts: e.ts })).reverse(),
+    chainNavs: subs.map((e) => ({ ...e.args, ts: e.ts })),
   };
 }
 
