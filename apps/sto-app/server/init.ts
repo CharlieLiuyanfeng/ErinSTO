@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { getAddress, type Hex } from 'viem';
 import { checkPassword, checkPin, checkUsername, createUser, forgetFailures, type NewUser } from './auth.ts';
-import { encode, read } from './chain.ts';
+import { addr, dep, encode, read, signerOf } from './chain.ts';
 import { audit, getMeta, one, q, tx, type Q, type Row } from './db.ts';
 import { open, randomHex32, saltedHash, seal, sha } from './crypto.ts';
 import { fail } from './errors.ts';
@@ -13,7 +13,7 @@ import { checkRoster, grouped, idTail, MAX_HOLDERS, normId, validCreditCode, typ
 
 /**
  * 系统初始化：公司资料 → 股东名册 → 股东开通账户 → 初始发行 → 首个净值 → 启用。
- * 不增加新角色：董事录入资料、导入名册、发起发行和启用；合规官发激活码、核对身份；发行仍须治理多签，净值仍走原有三步。
+ * 不增加新角色：董事录入资料、导入名册、发起发行；合规官发激活码、核对身份；发行须治理多签，启用须同样人数的董事签署，净值仍走原有三步。
  * 名册在初始发行的提案发出后不能再改；提案撤回后才可以重新导入。发行只能执行一次，由合约保证。
  */
 export interface Company { legalName: string; creditCode: string; registeredCapital: string; custodyName: string; totalShares: string; issuePrice: string }
@@ -187,15 +187,16 @@ async function checks(rows: Entry[], c: Company | null, m: Awaited<ReturnType<ty
   ];
 }
 
-export async function setupState(role: string) {
-  const [c, rows, m, live, name, symbol, props] = await Promise.all([company(), rosterRows(), market(), getMeta('live'), read<string>('ShareToken', 'name'), read<string>('ShareToken', 'symbol'),
-    q("SELECT id, status, error, evidence_hash, created_by FROM gov_proposals WHERE kind='genesis' AND status<>'cancelled' ORDER BY id DESC LIMIT 1")]);
+export async function setupState(role: string, userId: number) {
+  const [c, rows, m, live, name, symbol, props, info] = await Promise.all([company(), rosterRows(), market(), getMeta('live'), read<string>('ShareToken', 'name'), read<string>('ShareToken', 'symbol'),
+    q("SELECT id, status, error, evidence_hash, created_by FROM gov_proposals WHERE kind='genesis' AND status<>'cancelled' ORDER BY id DESC LIMIT 1"), safeInfo()]);
+  const signers = await launchSigners(launchMessage(c, m), info.owners), on = live ? JSON.parse(live) as { at?: string; by?: string[] } : null;
   const list = await checks(rows, c, m), full = role === 'compliance';
   const problems = c && rows.length ? checkRoster(rows.map(toRow), BigInt(c.totalShares)) : [];
   const approved = rows.filter((r) => r.investor?.status === 'approved').length, done = m.supply > 0n;
   const reports = (await q("SELECT status FROM nav_reports WHERE status NOT IN ('dropped','rejected') ORDER BY id DESC LIMIT 1"))[0]?.status as string | undefined;
   return {
-    live: Boolean(live), liveAt: live ? (JSON.parse(live).at as string | undefined) ?? null : null, company: c, token: { name, symbol, currency: m.currency }, market: m, checks: list, problems,
+    live: Boolean(live), liveAt: live ? on?.at ?? null : null, launch: { signed: on?.by ?? signers.map((x) => x.display_name as string), mine: signers.some((x) => x.user_id === userId), threshold: info.threshold }, company: c, token: { name, symbol, currency: m.currency }, market: m, checks: list, problems,
     steps: { company: Boolean(c), roster: rows.length > 0 && Boolean(c) && !problems.length, accounts: rows.length > 0 && approved === rows.length, genesis: done, nav: m.navState === 1 && Boolean(m.price), live: Boolean(live) },
     counts: { total: rows.length, activated: rows.filter((r) => r.userId).length, approved }, locked: done || props[0]?.status === 'open' || props[0]?.status === 'executing',
     proposal: props[0] ? { id: props[0].id, status: props[0].status, error: props[0].error, evidenceHash: props[0].evidence_hash } : null, navReport: reports ?? null,
@@ -205,12 +206,28 @@ export async function setupState(role: string) {
   };
 }
 
-export async function goLive(userId: number): Promise<void> {
+/** 董事签署启用时确认的内容。任何一项变化后，之前的签名不再计数 */
+const launchMessage = (c: Company | null, m: Awaited<ReturnType<typeof market>>) =>
+  `启用系统\n公司 ${c?.legalName ?? ''} ${c?.creditCode ?? ''}\n链 ${dep.chainId}\n合约 ${addr('ShareToken')}\n总股数 ${m.supply}\n股东 ${m.holderCount}\n净值版本 ${m.version}`;
+/** 有效签名：签名人仍是治理多签成员，账户仍在使用 */
+async function launchSigners(message: string, owners: readonly Hex[]) {
+  const own = new Set(owners.map((o) => o.toLowerCase()));
+  return (await q("SELECT s.signer, s.user_id, u.display_name FROM launch_signatures s JOIN users u ON u.id=s.user_id WHERE s.message=$1 AND u.role='director' AND NOT u.disabled ORDER BY s.created_at", [message])).filter((r) => own.has(r.signer.toLowerCase()));
+}
+
+/** 董事签署启用，人数与治理多签的门槛相同，签满即启用。合约里没有“启用”这个动作，签名由后端核对并保存 */
+export async function signLaunch(userId: number): Promise<{ live: boolean; signed: number; threshold: number }> {
   await syncEvents();
-  const bad = (await checks(await rosterRows(), await company(), await market())).filter((x) => !x.ok);
+  const [c, m, info, acct] = await Promise.all([company(), market(), safeInfo(), signerOf(userId)]);
+  const bad = (await checks(await rosterRows(), c, m)).filter((x) => !x.ok);
   if (bad.length) fail(`还不能启用：${bad.map((x) => `${x.label}（${x.detail}）`).join('；')}`, 'NOT_READY', 409);
-  if (!(await one('INSERT INTO meta VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING k', ['live', JSON.stringify({ at: new Date().toISOString(), by: userId })]))) fail('系统已启用', 'SETUP_CLOSED', 409);
-  await audit(userId, '启用系统');
+  if (!info.owners.some((o) => o.toLowerCase() === acct.address.toLowerCase())) fail('你不是治理多签的签名人', 'NOT_OWNER', 403);
+  const message = launchMessage(c, m);
+  if (await one('INSERT INTO launch_signatures(signer,message,user_id,signature) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING signer', [acct.address, message, userId, await acct.signMessage({ message })])) await audit(userId, '签署启用系统');
+  const by = await launchSigners(message, info.owners), done = by.length >= info.threshold;
+  // 两人同时签满时只记一次
+  if (done && await one('INSERT INTO meta VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING k', ['live', JSON.stringify({ at: new Date().toISOString(), by: by.map((x) => x.display_name) })])) await audit(userId, '系统启用');
+  return { live: done, signed: by.length, threshold: info.threshold };
 }
 
 /** 股东在启用前看到的内容：只有本人的登记情况 */

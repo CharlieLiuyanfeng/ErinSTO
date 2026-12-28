@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { action, need, ROLES, str, type Role, type User } from './auth.ts';
 import { ROOT } from './config.ts';
 import { fail } from './errors.ts';
-import { activate, goLive, importRoster, issueCodes, mySetup, proposeGenesis, saveCompany, setupState } from './init.ts';
+import { activate, importRoster, issueCodes, mySetup, proposeGenesis, saveCompany, setupState, signLaunch } from './init.ts';
 import { needSetup } from './launch.ts';
 import { document } from './routes-admin.ts';
 import { cents, intId, qty } from './routes-portal.ts';
@@ -18,7 +18,7 @@ export function initRoutes(app: FastifyInstance) {
   const post = (url: string, roles: Role[], fn: (u: User, b: any) => Promise<unknown>, x: { pin?: boolean; onceOnly?: object } = {}) =>
     action(app, '/api/admin/init' + url, roles, (req) => fn(req.user, req.body ?? {}), { ...x, when: 'setup' });
 
-  app.get('/api/admin/init', { preHandler: need(...STAFF) }, (req) => setupState(req.user.role));
+  app.get('/api/admin/init', { preHandler: need(...STAFF) }, (req) => setupState(req.user.role, req.user.id));
   app.get('/api/admin/init/files/:name', { preHandler: need(...STAFF) }, async (req: any, reply) => {
     const name = FILES[req.params.name] ?? fail('文件不存在', 'NOT_FOUND', 404);
     return reply.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`)
@@ -37,7 +37,7 @@ export function initRoutes(app: FastifyInstance) {
   });
   post('/codes', ['compliance'], async (u, b) => ({ codes: await issueCodes(u.id, b.id ? intId(b.id) : undefined) }), { onceOnly: { codes: [] } });
   post('/genesis', ['director'], async (u, b) => ({ id: await proposeGenesis(u.id, await document(b.evidenceHash, '股东名册或章程')) }));
-  post('/live', ['director'], async (u) => goLive(u.id));
+  post('/live', ['director'], async (u) => signLaunch(u.id));
 
   app.post('/api/activate', async (req) => {
     await needSetup();

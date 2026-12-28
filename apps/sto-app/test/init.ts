@@ -114,8 +114,13 @@ await test('首个净值:每枚 1.00 元;生效前后股东都不能交易,启�
   await until('净值生效', async () => (await state()).steps.nav); const m = (await state()).market; assert.equal(m.price.navPerToken, '1000000'); assert.equal(m.price.minPrice, '90'); assert.equal(m.price.maxPrice, '110');
   await refused((await as(first)).post('/portal/orders', { amount: '1', price: '1', days: 7 }), 'NOT_LIVE');
 });
-await test('启用:逐项核对通过后开放,初始化永久关闭', async () => {
-  assert.ok((await state()).checks.every((c: any) => c.ok)); await d1.post('/admin/init/live');
+await test('启用:3 名董事签署后开放,初始化永久关闭', async () => {
+  assert.ok((await state()).checks.every((c: any) => c.ok)); await refused(comp.post('/admin/init/live'), 'FORBIDDEN');
+  assert.deepEqual(await d1.post('/admin/init/live').then((r) => [r.live, r.signed, r.threshold]), [false, 1, 3]); assert.equal((await d1.post('/admin/init/live')).signed, 1, '同一人重复签署只算一次');
+  await q("INSERT INTO launch_signatures SELECT signer, message || 'x', user_id, signature FROM launch_signatures"); assert.equal((await d2.post('/admin/init/live')).signed, 2, '内容不同的签名不计数');
+  let s = await state(); assert.equal(s.live, false); assert.equal(s.launch.mine, true); assert.equal((await state(d3)).launch.mine, false); await refused(anon.post('/register', { username: 'early', password: PASSWORD, pin: PIN }), 'NOT_LIVE');
+  await q("UPDATE users SET disabled=true WHERE username='director2'"); assert.equal((await state()).launch.signed.length, 1, '停用账户的签名不计数'); await q("UPDATE users SET disabled=false WHERE username='director2'");
+  assert.equal((await d3.post('/admin/init/live')).live, true); s = await state(); assert.equal(s.launch.signed.length, 3);
   for (const [u, b] of [['company', info], ['roster', { rows: demo }], ['genesis', {}], ['live', {}]] as const) await refused(d1.post('/admin/init/' + u, b), 'SETUP_CLOSED'); await refused(comp.post('/admin/init/codes'), 'SETUP_CLOSED'); await refused(open(codes[0].code, 2), 'SETUP_CLOSED');
   await anon.post('/register', { username: 'someone', password: PASSWORD, pin: PIN }); await (await as(first)).post('/portal/orders', { amount: '100', price: '1.05', days: 7 });
   assert.equal((await state()).live, true);

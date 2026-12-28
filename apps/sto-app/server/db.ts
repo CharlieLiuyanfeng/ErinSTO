@@ -68,6 +68,10 @@ CREATE TABLE IF NOT EXISTS corporate_items (
 CREATE TABLE IF NOT EXISTS init_roster (
   id serial PRIMARY KEY, seq int NOT NULL, kind text NOT NULL, pii_enc text NOT NULL, shares text NOT NULL,
   user_id int UNIQUE REFERENCES users(id), code_hash text UNIQUE, code_expires_at timestamptz, code_tries int NOT NULL DEFAULT 0);
+-- 董事对启用系统的签名。message 写明所核对的内容，净值等有变化时须重新签署
+CREATE TABLE IF NOT EXISTS launch_signatures (
+  signer text NOT NULL, message text NOT NULL, user_id int NOT NULL REFERENCES users(id), signature text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (signer, message));
 -- 附件可能含股东资料，新上传的都加密保存；以前上传的保持原样
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS sealed boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS tx_log (

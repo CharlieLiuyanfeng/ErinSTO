@@ -43,7 +43,7 @@ export async function seed(log = console.log, { supply = 10_000_000, price = '1.
   await rev.post(`/admin/nav/${nav.id}/review`, { approve: true, navTotal });
   await until('首个净值生效', async () => { const m = (await sub.get('/admin/nav')).market; return m.navState === 1 && m.version !== '0'; });
   log(`首个净值已生效:每枚 ${(Number(navTotal) / supply).toFixed(2)}`);
-  await dirs[0].post('/admin/init/live');
+  for (const d of dirs) await d.post('/admin/init/live');
   log('系统已启用');
 
   // 启用后才开放注册:一名已准入未持股,一名待审核

@@ -46,7 +46,7 @@ export function AdminSetup({ me, go }: { me: any; go: (p: string) => void }) {
   // 董事启用后，其他人打开着的页面也切换到正常界面
   useEffect(() => { if (d.data?.live && !me.live) { location.hash = 'home'; location.reload(); } }, [d.data?.live, me.live]);
   if (!d.data) return <Loading d={d} />;
-  const { live, liveAt, company: c, token, steps: s, counts, roster, problems, locked, proposal, checks, market: m } = d.data;
+  const { live, liveAt, company: c, token, steps: s, counts, launch, roster, problems, locked, proposal, checks, market: m } = d.data;
   const dir = me.role === 'director', comp = me.role === 'compliance', total = BigInt(c?.totalShares ?? 0), edit = !live && dir && !locked;
   const order = ['company', 'roster', 'accounts', 'genesis', 'nav', 'live'] as const, now = order.find((k) => !s[k]), doneCount = order.filter((k) => s[k]).length;
   const at = (k: typeof order[number]) => (s[k] ? 'done' : k === now ? 'now' : 'later') as 'done' | 'now' | 'later';
@@ -101,9 +101,10 @@ export function AdminSetup({ me, go }: { me: any; go: (p: string) => void }) {
         {c && <p className="mute">净资产总额以审计报告为准。要等于发行价每枚 {money(c.issuePrice)} 元，净资产须为 {money(price)} 元；两者不同也可以启用。公示期 {span(m.timing.notice)}。</p>}
       </Step>
 
-      <Step n={6} title="核对并启用" who="董事启用" mine={dir} state={at('live')}>
+      <Step n={6} title="核对并启用" who={`${launch.threshold} 名董事签署后启用`} mine={dir && !launch.mine} state={at('live')}>
         <Table empty="" head={['检查项', '结果', '说明']} rows={checks.map((x: any) => [x.label, x.ok ? <Tag c="k">通过</Tag> : <Tag>未完成</Tag>, x.detail])} />
-        {!live && dir && now === 'live' && <div className="acts" style={{ marginTop: 14 }}><Act small={false} disabled={checks.some((x: any) => !x.ok)} label="启用系统" title="启用系统" url="/admin/init/live" note="启用后向股东开放全部功能，初始化流程永久关闭，不能重新打开。" done="系统已启用" /></div>}
+        {(live ? launch.signed.length > 0 : now === 'live') && <p>已签署 {launch.signed.length} / {launch.threshold}{launch.signed.length > 0 && `：${launch.signed.join('、')}`}</p>}
+        {!live && dir && !launch.mine && now === 'live' && <div className="acts"><Act small={false} disabled={checks.some((x: any) => !x.ok)} label="签署启用" title="签署启用系统" url="/admin/init/live" note={`${launch.threshold} 名董事签满后立即启用：向股东开放全部功能，初始化流程永久关闭，不能重新打开。签署后不能撤回。`} facts={[['总股数', int(m.supply) + ' 枚'], ['股东', m.holderCount + ' 名'], ['每枚净值', m.price ? nav6(m.price.navPerToken) + ' 元' : '无'], ['已签署', `${launch.signed.length} / ${launch.threshold}`]]} done={(r) => r.live ? '签名已满，系统已启用' : `已签署，${r.signed} / ${r.threshold}`} /></div>}
       </Step>
     </ol></>;
 }
