@@ -5,9 +5,9 @@ import { PortalCapital } from './capital.tsx';
 import { PriceChart } from './chart.tsx';
 import { currencyName } from '../../shared/currency.ts';
 import { CREDIT_CODE_BAD, idLabel, normId, validCreditCode } from '../../shared/roster.ts';
-import { Act, blocked, Facts, Figs, int, Loading, money, mount, nav6, pct, plain, PriceScale, Secrets, Shell, short, span, Table, Tag, time, toCents, useData } from './ui.tsx';
+import { Act, blocked, Facts, Figs, int, Loading, money, mount, nav6, pct, plain, PriceScale, Secrets, Seg, Shell, short, Side, span, Table, Tag, time, toCents, useData } from './ui.tsx';
 
-const ORDER: Record<string, [string, string]> = { rofr: ['优先购买期', 'y'], open: ['开放中', 'k'], filled: ['已成交', ''], cancelled: ['已撤单', ''], expired: ['已到期', ''], expired_band: ['越界失效', 'r'] };
+const ORDER: Record<string, [string, string]> = { rofr: ['优先购买期', 'y'], open: ['开放中', 'k'], filled: ['已成交', ''], cancelled: ['已撤单', ''], expired: ['已到期', ''], expired_band: ['越界失效', 'r'], waiting: ['等待优先购买', 'y'], part: ['部分买到', ''], missed: ['未买到', ''] };
 const DEP: Record<string, [string, string]> = { declared: ['待出纳核对', 'y'], proposed: ['待第二人复核', 'y'], confirmed: ['已到账', 'k'], rejected: ['已驳回', 'r'], dropped: ['已退回', 'r'], reversed: ['银行已撤销', 'r'], withdrawn: ['已撤回', ''] };
 const st = (m: Record<string, [string, string]>, k: string) => <Tag c={m[k]?.[1]}>{m[k]?.[0] ?? k}</Tag>;
 
@@ -48,40 +48,62 @@ function Verify({ hash }: { hash: string }) {
 }
 
 function Market() {
-  const d = useData('/portal/orders'), s = useData('/portal/summary'); if (!d.data || !s.data) return <Loading d={d.error ? d : s} />;
-  const { market: m, orders } = d.data, p = s.data.position, why = blocked(m);
-  const full = m.holderCount >= m.maxHolders && p && p.balance === '0';
-  return <><h1>交易大厅</h1><p className="lead">股权和资金在同一笔链上交易里交割，任何一边失败，两边都不变。</p>
+  const d = useData('/portal/orders'), s = useData('/portal/summary'), [side, setSide] = useState('all'); if (!d.data || !s.data) return <Loading d={d.error ? d : s} />;
+  const { market: m, orders } = d.data, p = s.data.position, why = blocked(m), off = !!why || !!p?.frozen;
+  const full = m.holderCount >= m.maxHolders && p && p.balance === '0', shown = orders.filter((o: any) => side === 'all' || o.side === side);
+  const act = (o: any) => {
+    if (o.mine) return o.bidId ? <span className="mute">等待优先购买期结束</span> : <Cancel o={o} />;
+    if (o.bidId && o.forMe) return <span className="mute">对方已同意卖给你，等待优先购买期结束</span>;
+    if (o.side === 'buy') return p && p.balance !== '0' && <SellTo o={o} m={m} max={p.available} off={off} />;
+    if (o.status === 'open') return p && (!o.directed || o.forMe) && <Buy o={o} cash={p.cash.available} off={off} />;
+    return o.rofr && (o.rofr.responded ? <span className="mute">{o.rofr.subscribed === '0' ? '已放弃' : `已认购 ${int(o.rofr.subscribed)} 枚`}</span> : <Rofr o={o} />);
+  };
+  return <><h1>交易大厅</h1><p className="lead">股权和资金在同一笔链上交易里交割，任何一边失败，两边都不变。价格相同的挂单不会自动撮合，要由对方点确认。</p>
     {why && <div className="note">{why}。</div>}
     {full && <div className="note">股东名额已满 {m.maxHolders} 人。新股东只能一次买下某位股东的全部持股。</div>}
-    <PriceScale m={m} ticks={orders.map((o: any) => ({ price: o.price, tip: `挂单 ${o.id},${money(o.price)} 元` }))} />
+    <PriceScale m={m} ticks={orders.map((o: any) => ({ price: o.price, tip: `${o.side === 'buy' ? '买入' : '卖出'}挂单 ${o.id},${money(o.price)} 元` }))} />
     <PriceChart />
-    <h2>当前挂单</h2>
-    <Table empty="目前没有挂单" head={['挂单', '卖方', '#剩余（枚）', '#单价（元）', '#全部买下（元）', '状态', '截止', '']} rows={orders.map((o: any) => [
-      '#' + o.id, o.mine ? '我' : o.sellerNo, int(o.remaining), money(o.price), money(BigInt(o.remaining) * BigInt(o.price)),
-      <>{st(ORDER, o.status)} {o.directed && <Tag>定向</Tag>} {o.allOrNone && <Tag>须全部成交</Tag>}</>, time(o.status === 'rofr' ? o.rofrEndsAt : o.expiresAt),
-      <div className="acts">{o.mine ? <Cancel o={o} /> : o.status === 'open' ? p && (!o.directed || o.forMe) && <Buy o={o} cash={p.cash.available} off={!!why} />
-        : o.rofr && (o.rofr.responded ? <span className="mute">{o.rofr.subscribed === '0' ? '已放弃' : `已认购 ${int(o.rofr.subscribed)} 枚`}</span> : <Rofr o={o} />)}</div>])} /></>;
+    <div className="chart-head"><h2>当前挂单</h2><Seg label="挂单类型" options={[['all', '全部'], ['buy', '买入'], ['sell', '卖出']]} value={side} set={setSide} /></div>
+    <Table empty={side === 'all' ? '目前没有挂单' : `目前没有${side === 'buy' ? '买入' : '卖出'}挂单`} head={['挂单', '类型', '挂单人', '#剩余（枚）', '#单价（元）', '#总额（元）', '状态', '截止', '']} rows={shown.map((o: any) => [
+      '#' + o.id, <Side v={o.side} />, o.mine ? '我' : o.makerNo, int(o.remaining), money(o.price), money(BigInt(o.remaining) * BigInt(o.price)),
+      <>{st(ORDER, o.status)} {o.bidId > 0 ? <Tag>响应买单 #{o.bidId}</Tag> : o.directed && <Tag>定向</Tag>} {o.allOrNone && <Tag>须全部成交</Tag>}</>, time(o.status === 'rofr' ? o.rofrEndsAt : o.expiresAt),
+      <div className="acts">{act(o)}</div>])} /></>;
 }
-const Cancel = ({ o }: { o: any }) => <Act kind="ghost" label="撤单" title={`撤销挂单 #${o.id}`} url={`/portal/orders/${o.id}/cancel`} facts={[['未成交数量', int(o.remaining) + ' 枚']]} submit="确认撤单" done="已撤单，锁定的股权已释放" />;
+const Cancel = ({ o }: { o: any }) => <Act kind="ghost" label="撤单" title={`撤销${o.side === 'buy' ? '买入' : '卖出'}挂单 #${o.id}`} url={`/portal/orders/${o.id}/cancel`} submit="确认撤单"
+  facts={[['未成交数量', int(o.remaining) + ' 枚'], ...(o.side === 'buy' ? [['将解冻资金', money(BigInt(o.remaining) * BigInt(o.price)) + ' 元'] as [string, string]] : [])]}
+  note={o.side === 'buy' ? '已有股东同意卖出、正在等待优先购买期的部分不受影响。' : undefined} done={o.side === 'buy' ? '已撤单，剩余资金已解冻' : '已撤单，锁定的股权已释放'} />;
+const total = (n: string, price: any) => /^\d+$/.test(n) ? money(BigInt(n) * BigInt(price)) + ' 元' : '请输入整数';
 const Buy = ({ o, cash, off }: { o: any; cash: string; off: boolean }) => <Act label="买入" disabled={off} title={`买入挂单 #${o.id}`} url={`/portal/orders/${o.id}/buy`} submit="确认买入并交割"
   fields={[{ name: 'amount', label: '买入数量（枚）', type: 'number', value: o.remaining, hint: o.allOrNone ? '卖方要求一次买下全部' : `最多 ${int(o.remaining)} 枚，可以只买一部分` }]}
-  facts={(v) => { const n = /^\d+$/.test(v.amount) ? BigInt(v.amount) * BigInt(o.price) : null; return [['单价', money(o.price) + ' 元'], ['应付', n === null ? '请输入整数' : money(n) + ' 元'], ['可用资金', money(cash) + ' 元']]; }}
+  facts={(v) => [['单价', money(o.price) + ' 元'], ['应付', total(v.amount, o.price)], ['可用资金', money(cash) + ' 元']]}
   body={(v) => ({ ...v, price: plain(o.price) })} done="已成交，股权和资金已同时交割" />;
+const SellTo = ({ o, m, max, off }: { o: any; m: any; max: string; off: boolean }) => <Act label="卖出给他" disabled={off} title={`卖给买入挂单 #${o.id}`} url={`/portal/orders/${o.id}/sell`} submit={m.rofr.enabled ? '确认卖出' : '确认卖出并交割'}
+  note={m.rofr.enabled ? `确认后这部分股权锁定，其他股东有 ${span(m.rofr.noticePeriod)}优先购买期，期间你不能撤回。期满后先卖给优先认购的股东，其余卖给对方，款项同时到账。` : '确认后立即交割，款项同时到账。'}
+  fields={[{ name: 'amount', label: '卖出数量（枚）', type: 'number', value: o.allOrNone || BigInt(max) >= BigInt(o.remaining) ? o.remaining : max, hint: o.allOrNone ? `对方要求一次买齐 ${int(o.remaining)} 枚` : `对方还要 ${int(o.remaining)} 枚，可以只卖一部分` }]}
+  facts={(v) => [['单价', money(o.price) + ' 元'], ['应收', total(v.amount, o.price)], ['可出售', int(max) + ' 枚']]}
+  body={(v) => ({ ...v, price: plain(o.price) })} done={(r) => r.rofr ? '已同意卖出，等待优先购买期结束' : '已成交，股权和资金已同时交割'} />;
 const Rofr = ({ o }: { o: any }) => <><Act label="优先认购" title={`优先认购挂单 #${o.id}`} url={`/portal/orders/${o.id}/rofr`} note="提交时锁定足额资金。超额认购时按持股比例分配，多锁的资金自动退回。提交后不能更改。"
   fields={[{ name: 'amount', label: '认购数量（枚）', type: 'number', value: o.amount }]} facts={(v) => [['将锁定', /^\d+$/.test(v.amount) ? money(BigInt(v.amount) * BigInt(o.price)) + ' 元' : '请输入整数']]} done="已提交认购" />
   <Act kind="ghost" label="放弃" title={`放弃挂单 #${o.id} 的优先购买权`} url={`/portal/orders/${o.id}/rofr`} body={() => ({ decline: true })} submit="确认放弃" done="已放弃" /></>;
-const Sell = ({ m, max, off }: { m: any; max: string; off: boolean }) => <Act small={false} label="创建挂单" disabled={off} title="创建挂单" url="/portal/orders" done={(r) => `挂单 #${r.orderId} 已创建`}
-  fields={[{ name: 'amount', label: '数量（枚）', type: 'number', hint: `可出售 ${int(max)} 枚` }, { name: 'price', label: '单价（元）', type: 'number', hint: m.price ? `允许 ${money(m.price.minPrice)} 至 ${money(m.price.maxPrice)}` : '' }, { name: 'days', label: '有效期', type: 'select', value: '30', options: [['7', '7 天'], ['14', '14 天'], ['30', '30 天']] }, { name: 'designated', label: '指定受让方的股东编号', optional: true, hint: '不填表示向所有已准入的人开放' }, { name: 'allOrNone', label: '只允许一次全部成交', type: 'check' }]}
-  facts={(v) => { const c = toCents(v.price); return [['成交总额', c !== null && /^\d+$/.test(v.amount) ? money(BigInt(v.amount) * c) + ' 元' : '待填写'], ['区间检查', c === null || !m.price ? '待填写' : c >= BigInt(m.price.minPrice) && c <= BigInt(m.price.maxPrice) ? '在允许区间内' : '超出允许区间']]; }} />;
+const NewOrder = ({ m, p, off }: { m: any; p: any; off: boolean }) => { const holds = p.balance !== '0', buy = (v: any) => (v.side ?? (holds ? 'sell' : 'buy')) === 'buy';
+  return <Act small={false} label="创建挂单" disabled={off} title="创建挂单" url="/portal/orders" done={(r) => `挂单 #${r.orderId} 已创建`}
+    body={({ designated, ...v }) => buy(v) ? v : { ...v, designated }}
+    fields={(v) => [{ name: 'side', label: '类型', value: holds ? 'sell' : 'buy', render: (x, set) => <div className="field"><span>类型</span>{holds ? <Seg label="挂单类型" options={[['sell', '卖出'], ['buy', '买入']]} value={x} set={set} /> : <div><Side v="buy" /></div>}
+        <small>{buy(v) ? `提交后立即冻结足额资金，股东可以按你的报价卖给你。${m.rofr.enabled ? `有人同意卖出后，其他股东有 ${span(m.rofr.noticePeriod)}优先购买期，被他们认购的部分不再卖给你，资金退回。` : ''}` : `提交后锁定股权，仍在你名下，仍计分红。${m.rofr.enabled ? `现有股东有 ${span(m.rofr.noticePeriod)}优先购买期。` : ''}`}</small></div> },
+      { name: 'amount', label: '数量（枚）', type: 'number', hint: buy(v) ? undefined : `可出售 ${int(p.available)} 枚` }, { name: 'price', label: '单价（元）', type: 'number', hint: m.price ? `允许 ${money(m.price.minPrice)} 至 ${money(m.price.maxPrice)}` : '' }, { name: 'days', label: '有效期', type: 'select', value: '30', options: [['7', '7 天'], ['14', '14 天'], ['30', '30 天']] },
+      ...(buy(v) ? [] : [{ name: 'designated', label: '指定受让方的股东编号', optional: true, hint: '不填表示向所有已准入的人开放' }]), { name: 'allOrNone', label: '只允许一次全部成交', type: 'check' }]}
+    facts={(v) => { const c = toCents(v.price), sum = c !== null && /^\d+$/.test(v.amount) ? BigInt(v.amount) * c : null; return [[buy(v) ? '将冻结资金' : '成交总额', sum === null ? '待填写' : money(sum) + ' 元'], ...(buy(v) ? [['可用资金', <>{money(p.cash.available)} 元{sum !== null && sum > BigInt(p.cash.available) && '，不足'}</>] as [string, any]] : []), ['区间检查', c === null || !m.price ? '待填写' : c >= BigInt(m.price.minPrice) && c <= BigInt(m.price.maxPrice) ? '在允许区间内' : '超出允许区间']]; }} />; };
+/** 买单的进展：已买到多少、还有多少在等优先购买期 */
+const progress = (o: any) => o.side === 'buy' && [o.bought !== '0' && `已买到 ${int(o.bought)}`, o.pending !== '0' && `待交割 ${int(o.pending)}`].filter(Boolean).join('，');
 
 function Mine() {
   const d = useData('/portal/mine'), s = useData('/portal/summary'); if (!d.data || !s.data) return <Loading d={d.error ? d : s} />;
   const { market: m, position: p } = s.data, why = blocked(m);
   return <><h1>我的挂单与成交</h1>
     {why && <div className="note">{why}。</div>}
-    {p && p.balance !== '0' && <section className="panel"><h2>出售股权</h2><p className="mute">可出售 {int(p.available)} 枚。挂单后股权仍在你名下，只是锁定，仍计分红。{m.rofr.enabled && `现有股东有 ${span(m.rofr.noticePeriod)}优先购买期。`}</p><div style={{ marginTop: 14 }}><Sell m={m} max={p.available} off={!!why || p.frozen} /></div></section>}
-    <h2>挂单</h2><Table empty="你还没有挂过单" head={['挂单', '#总量', '#剩余', '#单价（元）', '受让方', '状态', '截止', '']} rows={d.data.orders.map((o: any) => ['#' + o.id, int(o.amount), int(o.remaining), money(o.price), o.buyerNo ?? '公开', st(ORDER, o.status), time(o.expiresAt), ['open', 'rofr'].includes(o.status) ? <div className="acts"><Cancel o={o} /></div> : ''])} />
+    {p && <section className="panel"><h2>买卖股权</h2><p className="mute">{p.balance !== '0' && `可出售 ${int(p.available)} 枚，`}可用资金 {money(p.cash.available)} 元。卖出挂单锁定股权，买入挂单冻结资金，撤单后退回。</p>
+      {p.balance === '0' && m.holderCount >= m.maxHolders && <p className="mute">股东名额已满 {m.maxHolders} 人，目前只有愿意一次卖出全部持股的股东才能卖给你。</p>}<div style={{ marginTop: 14 }}><NewOrder m={m} p={p} off={!!why || p.frozen} /></div></section>}
+    <h2>挂单</h2><Table empty="你还没有挂过单" head={['挂单', '类型', '#总量', '#剩余', '#单价（元）', '对方', '状态', '截止', '']} rows={d.data.orders.map((o: any) => ['#' + o.id, <Side v={o.side} />, int(o.amount), int(o.remaining), money(o.price), o.buyerNo ?? '公开', <>{st(ORDER, o.status)} {o.bidId > 0 && <Tag>响应买单 #{o.bidId}</Tag>} {progress(o) && <span className="mute">{progress(o)}</span>}</>, time(o.bidId && o.status === 'rofr' ? o.rofrEndsAt : o.expiresAt), ['open', 'rofr'].includes(o.status) ? <div className="acts">{o.bidId ? <span className="mute">优先购买期内不能撤回</span> : <Cancel o={o} />}</div> : ''])} />
     <h2>成交</h2><Table empty="还没有成交" head={['时间', '方向', '对方', '#数量（枚）', '#单价（元）', '#总额（元）', '交易哈希']} rows={d.data.trades.map((t: any) => [time(t.ts), t.side === 'sell' ? '卖出' : '买入', t.other, int(t.amount), money(t.price), money(t.payment), <span className="mono" title={t.tx}>{short(t.tx)}</span>])} /></>;
 }
 
@@ -89,7 +111,7 @@ function Cash() {
   const d = useData('/portal/cash'); if (!d.data) return <Loading d={d} />;
   const { cash, custodyName, reserve, ledger, deposits, withdrawals } = d.data;
   return <><h1>可用资金 <span className="key">{money(cash.available)} 元</span></h1><p className="lead">余额是链上凭证，对应托管账户里的等额法币，只能用于买入、认购增资和出金。分红、回购款和减资退款也会进入这里。</p>
-    <Figs items={[['总额', money(cash.total) + ' 元'], ['锁定中', money(cash.locked) + ' 元', '出金处理中或优先认购'], ['欠款', money(cash.debt) + ' 元']]} />
+    <Figs items={[['总额', money(cash.total) + ' 元'], ['锁定中', money(cash.locked) + ' 元', '出金处理中、优先认购或买入挂单'], ['欠款', money(cash.debt) + ' 元']]} />
     <div className="acts"><Act small={false} label="申报入金" title="申报入金" url="/portal/deposits" pin={false} done="已申报，等待出纳核对" note={`请先用本人实名账户把款项打入托管账户${custodyName ? `「${custodyName}」` : ''}，再填写这笔转账的信息。出纳核对到账、第二人复核后入账。`}
       fields={[{ name: 'amount', label: '金额（元）', type: 'number' }, { name: 'payer', label: '付款户名', hint: '须与准入资料里的实名一致' }, { name: 'bankRef', label: '银行流水号' }]} />
       <Act small={false} kind="ghost" label="申请出金" title="申请出金" url="/portal/withdrawals" done="已提交，金额已锁定" note="提交后金额立即锁定。付款只打回你本人的实名账户。" fields={[{ name: 'amount', label: '金额（元）', type: 'number', hint: `最多 ${money(cash.available)}` }]} /></div>

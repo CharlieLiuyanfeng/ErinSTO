@@ -11,7 +11,7 @@ import { span } from '../shared/duration.ts';
 import { adminActions, cancelAction, checkProposal, createAction, readyCount, releaseAction, submitAction } from './corporate.ts';
 import { propose, safeInfo, sign as govSign } from './gov.ts';
 import { cents, intId, qty } from './routes-portal.ts';
-import { distributions, market, minCutoff, navHistory, orders, people, register, toPerson, trades, walletMap, withdrawals, ZERO32 } from './views.ts';
+import { bidProgress, distributions, market, minCutoff, navHistory, orders, people, register, toPerson, trades, walletMap, withdrawals, ZERO32 } from './views.ts';
 import { events, syncEvents } from './indexer.ts';
 
 const STAFF = ROLES.filter((r) => r !== 'shareholder');
@@ -174,9 +174,9 @@ export function adminRoutes(app: FastifyInstance) {
 
   // ---------- 挂单与成交 ----------
   get('/orders', async () => {
-    const [os, ps, m] = await Promise.all([orders(), people(), market()]);
+    const [os, ps, m, ts] = await Promise.all([orders(), people(), market(), trades()]);
     const nm = new Map(ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`]));
-    return { market: m, orders: os.reverse().map((o) => ({ ...o, sellerName: nm.get(o.sellerId) ?? o.seller, buyerName: o.designatedBuyer === ZERO32 ? null : nm.get(o.designatedBuyer) ?? o.designatedBuyer })), trades: await named(await trades()) };
+    return { market: m, orders: os.toReversed().map((o) => ({ ...o, ...(o.side === 'buy' ? bidProgress(o, os, ts) : {}), makerName: nm.get(o.makerId) ?? o.maker, buyerName: o.designatedBuyer === ZERO32 ? null : nm.get(o.designatedBuyer) ?? o.designatedBuyer })), trades: await named(ts) };
   });
   get('/orders/:id/rofr', async (_u, req) => { const ps = new Map((await people()).map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`])); return (await read<any[]>('ShareExchange', 'rofrParties', [BigInt(intId(req.params.id))])).map((x) => ({ name: ps.get(x.investorId) ?? x.investorId, holding: x.holding, subscribed: x.subscribed, responded: x.responded })); }, 'compliance', 'director');
   post('/trading/pause', ['compliance'], async (u, b) => { const x = await send(await signer(u), 'ShareExchange', 'pauseTrading', []); await audit(u.id, '暂停交易', { reason: str(b.reason, '暂停原因', 300) }); return { tx: x.hash }; });

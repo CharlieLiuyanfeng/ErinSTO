@@ -14,9 +14,14 @@ interface IShareExchange {
         ExpiredOutOfBand
     }
 
+    enum Side {
+        Sell,
+        Buy
+    }
+
     struct Order {
-        address seller;
-        bytes32 designatedBuyer; // investorId;0 表示公开
+        address maker; // 挂单人:卖单为卖方钱包,买单为买方钱包
+        bytes32 designatedBuyer; // investorId;0 表示公开。响应买单产生的卖单固定为买单的挂单人
         uint256 amount;
         uint256 remaining;
         uint256 price; // 分/枚
@@ -25,6 +30,8 @@ interface IShareExchange {
         uint64 expiresAt;
         bool allOrNone;
         address settlement; // 创建时固定,之后换结算层不影响旧单
+        Side side;
+        uint256 bidId; // 响应买单产生的卖单记录对应的买单编号,其余为 0
     }
 
     /// @dev 通知期开始时除卖方外的在册股东
@@ -46,6 +53,13 @@ interface IShareExchange {
         uint64 expiresAt,
         bool allOrNone
     );
+    /// @notice 新买单。响应买单时另发 OrderCreated(新卖单)和 BidAccepted
+    event BidCreated(
+        uint256 indexed orderId, address indexed buyer, uint256 amount, uint256 price, uint64 expiresAt, bool allOrNone
+    );
+    event BidAccepted(uint256 indexed bidId, uint256 indexed saleId, address indexed seller, uint256 amount);
+    /// @notice 编号不大于 upTo 的未结束买单全部作废
+    event OpenBidsVoided(uint256 indexed upTo);
     event OrderFilled(
         uint256 indexed orderId,
         address indexed buyer,
@@ -54,6 +68,7 @@ interface IShareExchange {
         uint256 price,
         uint256 payment
     );
+    /// @param unlockedAmount 解锁的数量。卖单解锁股份;买单解冻的资金为该数量 × 单价
     event OrderClosed(uint256 indexed orderId, OrderStatus status, uint256 unlockedAmount);
     event RofrSubscribed(uint256 indexed orderId, bytes32 indexed investorId, address indexed wallet, uint256 amount);
     event RofrDeclined(uint256 indexed orderId, bytes32 indexed investorId);
@@ -71,6 +86,8 @@ interface IShareExchange {
     error InvalidQuantity(uint256 amount);
     error InvalidDuration(uint64 duration);
     error NotSeller(uint256 orderId);
+    error WrongSide(uint256 orderId);
+    error SaleCommitted(uint256 orderId);
     error NotRofrParty(uint256 orderId, address wallet);
     error AlreadyResponded(uint256 orderId, bytes32 investorId);
     error RofrNotEnded(uint256 orderId);
@@ -82,11 +99,20 @@ interface IShareExchange {
     function createOrder(uint256 amount, uint256 price, bytes32 designatedBuyer, uint64 openDuration, bool allOrNone)
         external
         returns (uint256 orderId);
-    /// @notice 卖方撤单;通知期内已有人认购时不可撤
+    /// @notice 挂买单,同时锁定 amount * price 的资金。有效期最长 30 天
+    function createBid(uint256 amount, uint256 price, uint64 openDuration, bool allOrNone)
+        external
+        returns (uint256 orderId);
+    /// @notice 股东响应买单,产生一张指定卖给该买方的卖单并锁定股份。
+    ///         未启用优先购买时立即交割;启用时先走通知期,由 allocateRofr 把其他股东未认购的部分卖给买方
+    function sellToBid(uint256 bidId, uint256 amount) external returns (uint256 saleId);
+    /// @notice 挂单人撤单;通知期内已有人认购,或卖单由响应买单产生时不可撤
     function cancelOrder(uint256 orderId) external;
     /// @dev CASE_EXECUTOR 或 CORPORATE_ACTIONS。冻结或换钱包前撤销某人的全部挂单和认购,退回锁定
     function cancelAllOf(bytes32 investorId) external;
-    /// @notice 买方成交,允许部分成交(挂单设为 allOrNone 时除外)。付款、过户、名额和挂单更新在同一笔交易内完成
+    /// @dev ORDER_CANCELLER。拆股、减资时作废全部未结束的买单,不逐笔处理,资金由 closeInvalidOrders 解冻
+    function voidOpenBids() external;
+    /// @notice 买入卖单,允许部分成交(挂单设为 allOrNone 时除外)。付款、过户、名额和挂单更新在同一笔交易内完成
     function fillOrder(uint256 orderId, uint256 amount) external;
 
     /// @notice 老股东认购,同时锁定足额资金;amount 为 0 表示放弃
@@ -112,9 +138,10 @@ interface IShareExchange {
     function rofrParties(uint256 orderId) external view returns (RofrParty[] memory);
     /// @notice 编号从 1 开始连续递增
     function orderCount() external view returns (uint256);
-    /// @notice 首版部署值:enabled = false,noticePeriod = 7 天
+    /// @notice 当前的优先购买设置
     function rofrConfig() external view returns (bool enabled, uint64 noticePeriod);
-    /// @notice 某股东对某挂单的表态;responded 为 true 且 amount 为 0 表示已放弃
+    /// @notice 某股东对某挂单的表态;responded 为 true 且 amount 为 0 表示已放弃,
+    ///         或者他就是买单的挂单人(自动参与分配,不用另外表态)
     function rofrResponseOf(uint256 orderId, bytes32 investorId)
         external
         view

@@ -160,6 +160,7 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         for (uint256 i; i < ids.length; ++i) {
             exchange.cancelAllOf(ids[i]);
         }
+        exchange.voidOpenBids(); // 未持股的人挂的买单不在上面的名单里
     }
 
     function _adjust(INavOracle.AdjustmentKind kind, uint256 amount) private {

@@ -150,7 +150,7 @@ contract Handler is Base {
         IShareExchange.Order memory order = exchange.getOrder(o);
         uint256 amount = a % 2 == 0 ? order.remaining : bound(a, 0, order.remaining);
         bool bad = _mustNotTrade(o);
-        bool blocked = _isFrozen(buyer) || _isFrozen(order.seller);
+        bool blocked = _isFrozen(buyer) || _isFrozen(order.maker);
         (bool ok, bytes memory ret) =
             _run("fill", buyer, address(exchange), abi.encodeCall(exchange.fillOrder, (o, amount)), false);
         if (ok) {
@@ -161,6 +161,46 @@ contract Handler is Base {
                 ++hits["capRejected"];
             }
         }
+    }
+
+    // ---- 买单
+
+    function createBid(uint256 s, uint256 a, uint256 price, uint256 duration) external {
+        if (a % 8 != 0) _reopenMarket();
+        address buyer = s % 3 == 0 ? _holderWallet(s >> 2) : _anyWallet(s >> 2);
+        {
+            INavOracle.PriceVersion memory v = oracle.getVersion(oracle.currentVersion());
+            price = bound(price, v.minPrice * 98 / 100, v.maxPrice * 102 / 100);
+        }
+        a = a % 32 == 1 ? a : bound(a, 0, 30_000); // 偶尔用极大的数量
+        duration = bound(duration, 1 days, 30 days);
+        bytes memory data = abi.encodeCall(exchange.createBid, (a, price, uint64(duration), s % 6 == 0));
+        (bool ok, bytes memory ret) = _run("createBid", buyer, address(exchange), data, false);
+        if (ok && _isOut(abi.decode(ret, (uint256)))) illegalTrade = true;
+    }
+
+    function sellToBid(uint256 i, uint256 b, uint256 a) external {
+        uint256 n = exchange.orderCount();
+        uint256 o;
+        for (uint256 k; k < n && k < 60 && o == 0; ++k) {
+            uint256 x = 1 + (i % n + k) % n;
+            if (
+                exchange.getOrder(x).side == IShareExchange.Side.Buy
+                    && exchange.orderStatus(x) == IShareExchange.OrderStatus.Open
+            ) o = x;
+        }
+        if (o == 0) return;
+        address seller = _holderWallet(b);
+        IShareExchange.Order memory order = exchange.getOrder(o);
+        uint256 available = token.availableOf(seller);
+        uint256 most = available < order.remaining ? available : order.remaining;
+        uint256 amount = a % 2 == 0 ? most : bound(a, 0, order.remaining);
+        bool bad = _mustNotTrade(o);
+        bool blocked = _isFrozen(seller) || _isFrozen(order.maker);
+        (bool ok,) = _run("sellToBid", seller, address(exchange), abi.encodeCall(exchange.sellToBid, (o, amount)), false);
+        if (!ok) return;
+        if (bad) illegalTrade = true;
+        if (blocked) frozenTraded = true;
     }
 
     function _mustNotTrade(uint256 o) private view returns (bool) {
@@ -203,18 +243,26 @@ contract Handler is Base {
         uint64 end = exchange.getOrder(o).rofrEndsAt;
         if (exchange.orderStatus(o) == IShareExchange.OrderStatus.Rofr && block.timestamp < end) vm.warp(end);
         bool bad = _mustNotTrade(o);
-        uint256 before = exchange.getOrder(o).remaining;
+        IShareExchange.Order memory order = exchange.getOrder(o);
+        uint256 before = order.remaining;
+        bool bidderFrozen = order.bidId != 0 && token.isInvestorFrozen(order.designatedBuyer);
+        uint256 held = token.balanceOfInvestor(order.designatedBuyer);
         (bool ok,) = _run("allocate", outsider, address(exchange), abi.encodeCall(exchange.allocateRofr, (o)), false);
         if (ok && exchange.getOrder(o).remaining != before) {
             ++hits["allocatedShares"];
             if (bad) illegalTrade = true;
+            if (order.bidId != 0) {
+                bool bought = token.balanceOfInvestor(order.designatedBuyer) > held;
+                if (bought) ++hits["bidderBought"];
+                if (bought && bidderFrozen) frozenTraded = true;
+            }
         }
     }
 
     function cancelOrder(uint256 i) external {
         uint256 o = _liveOrder(i, IShareExchange.OrderStatus.Open);
         if (o == 0) return;
-        address seller = exchange.getOrder(o).seller;
+        address seller = exchange.getOrder(o).maker;
         _run("cancelOrder", seller, address(exchange), abi.encodeCall(exchange.cancelOrder, (o)), false);
     }
 
@@ -512,9 +560,11 @@ contract InvariantsTest is Test {
         s[20] = Handler.propose.selector;
         s[21] = Handler.corporateAction.selector;
         targetSelector(FuzzSelector(address(h), s));
-        bytes4[] memory more = new bytes4[](2);
+        bytes4[] memory more = new bytes4[](5);
         more[0] = Handler.reverseDeposit.selector;
         more[1] = Handler.decide.selector;
+        more[2] = Handler.createBid.selector;
+        more[3] = more[4] = Handler.sellToBid.selector;
         targetSelector(FuzzSelector(address(h), more));
         targetContract(address(h));
     }
@@ -549,14 +599,15 @@ contract InvariantsTest is Test {
             byPerson += d.token.balanceOfInvestor(bytes32(i));
             uint256[] memory orders = d.exchange.activeOrdersOf(bytes32(i));
             for (uint256 k; k < orders.length; ++k) {
-                open += d.exchange.getOrder(orders[k]).remaining;
+                IShareExchange.Order memory o = d.exchange.getOrder(orders[k]);
+                if (o.side == IShareExchange.Side.Sell) open += o.remaining;
             }
         }
         assertEq(byPerson, sum);
-        assertEq(open, lockedSum); // 有效挂单剩余 = 锁定股份
+        assertEq(open, lockedSum); // 有效卖单剩余 = 锁定股份
     }
 
-    /// 全部账户之和 = 凭证总额;锁定资金 = 未完成提现 + 未分配认购
+    /// 全部账户之和 = 凭证总额;锁定资金 = 未完成提现 + 未分配认购 + 未结束买单 + 待交割的响应
     function invariant_cash() public view {
         uint256 sum;
         uint256 locked;
@@ -568,7 +619,7 @@ contract InvariantsTest is Test {
             locked += l;
             uint256[] memory orders = d.exchange.activeOrdersOf(bytes32(i));
             for (uint256 k; k < orders.length; ++k) {
-                expectedLocked += _subscribedFunds(orders[k]);
+                expectedLocked += _subscribedFunds(orders[k]) + _bidFunds(orders[k]);
             }
         }
         for (uint256 i = 1; i <= d.voucher.withdrawalCount(); ++i) {
@@ -584,6 +635,12 @@ contract InvariantsTest is Test {
         }
         assertEq(sum, d.voucher.totalVouchers());
         assertFalse(h.cashLeak());
+    }
+
+    /// @dev 买单剩余部分,或响应买单后仍在通知期的卖单,都锁着买方资金
+    function _bidFunds(uint256 orderId) private view returns (uint256) {
+        IShareExchange.Order memory o = d.exchange.getOrder(orderId);
+        return o.side == IShareExchange.Side.Buy || o.bidId != 0 ? o.remaining * o.price : 0;
     }
 
     /// @dev 已分配的挂单不再锁资金:此时 remaining < amount,或状态已不是 Rofr
@@ -621,7 +678,7 @@ contract InvariantsTest is Test {
     }
 
     function afterInvariant() public {
-        string[18] memory names = [
+        string[21] memory names = [
             "create",
             "fill",
             "capRejected",
@@ -639,7 +696,10 @@ contract InvariantsTest is Test {
             "buyback",
             "reduce",
             "proposeFreeze",
-            "freeze"
+            "freeze",
+            "createBid",
+            "sellToBid",
+            "bidderBought"
         ];
         string memory line;
         for (uint256 i; i < names.length; ++i) {

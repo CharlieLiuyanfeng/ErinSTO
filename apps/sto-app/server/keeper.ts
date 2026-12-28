@@ -33,7 +33,8 @@ export function startKeeper(key: Hex, seconds: number, log: (m: string) => void)
         const parties = await read<any[]>('ShareExchange', 'rofrParties', [BigInt(o.id)]);
         if (o.rofrEndsAt <= now || parties.every((p) => p.responded)) await run(`挂单 ${o.id} 优先购买分配`, 'ShareExchange', 'allocateRofr', [BigInt(o.id)]);
       }
-      const bad = (await orders()).filter((o) => (o.status === 'expired' || o.status === 'expired_band') && !o.closedOnChain).map((o) => BigInt(o.id));
+      // 拆股、减资会让全部买单作废,资金在这里解冻
+      const bad = (await orders()).filter((o) => (o.status === 'expired' || o.status === 'expired_band' || (o.side === 'buy' && o.status === 'cancelled')) && !o.closedOnChain).map((o) => BigInt(o.id));
       for (const id of bad) await run(`挂单 ${id} 标记失效并解锁`, 'ShareExchange', 'closeInvalidOrders', [[id]]);
     } catch (e) { log(`定时任务出错:${(e as Error).message}`); } finally { busy = false; }
   };
