@@ -9,7 +9,7 @@ import { propose, safeInfo } from './gov.ts';
 import { isLive } from './launch.ts';
 import { syncEvents } from './indexer.ts';
 import { market, register, toPerson, type Pii } from './views.ts';
-import { checkRoster, grouped, idTail, MAX_HOLDERS, normId, validCreditCode, type RosterRow } from '../shared/roster.ts';
+import { checkRoster, CREDIT_CODE_BAD, grouped, idTail, MAX_HOLDERS, normId, validCreditCode, type RosterRow } from '../shared/roster.ts';
 
 /**
  * 系统初始化：公司资料 → 股东名册 → 股东开通账户 → 初始发行 → 首个净值 → 启用。
@@ -34,7 +34,7 @@ const beforeGenesis = async () => { if (await minted()) fail('初始发行已完
 
 export async function saveCompany(userId: number, c: { legalName: string; creditCode: string; registeredCapital: bigint; custodyName: string; totalShares: bigint; issuePrice: bigint }): Promise<void> {
   const code = normId(c.creditCode);
-  if (!validCreditCode(code)) fail('统一社会信用代码不正确，请核对 18 位代码');
+  if (!validCreditCode(code)) fail(CREDIT_CODE_BAD);
   await beforeGenesis();
   const v: Company = { ...c, creditCode: code, registeredCapital: c.registeredCapital.toString(), totalShares: c.totalShares.toString(), issuePrice: c.issuePrice.toString() };
   await tx(async (t) => {

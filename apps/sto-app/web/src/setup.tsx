@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { currencyName } from '../../shared/currency.ts';
-import { checkRoster, readRoster, type RosterRow } from '../../shared/roster.ts';
+import { checkRoster, idLabel, readRoster, type RosterRow } from '../../shared/roster.ts';
 import { Act, Facts, Figs, int, Loading, money, nav6, pct, plain, short, span, Table, Tag, time, toCents, useData } from './ui.tsx';
 
 type M = [string, string];
@@ -82,7 +82,7 @@ export function AdminSetup({ me, go }: { me: any; go: (p: string) => void }) {
         {codes.length > 0 && <div className="panel codes"><h3>激活码只显示这一次</h3><p className="mute">请逐一转交给股东本人。股东在门户登录页点「用激活码开通账户」，还要填写证件号后四位。</p>
           <Table empty="" head={['股东', '联系方式', '激活码', '有效期至']} rows={codes.map((x) => [x.name, x.contact, <b className="mono">{x.code}</b>, time(x.expiresAt)])} /><div className="acts"><button className="b sm" onClick={() => saveCodes(codes)}>下载清单</button><button className="b sm ghost" onClick={() => setCodes([])}>已保存，关闭</button></div></div>}
         {roster.length > 0 && <Table empty="" head={['姓名或名称', '类型', '证件号码', ...(comp ? ['联系方式', '实际控制人'] : []), '#持股（枚）', '#比例', '状态', ...(comp && !live ? [''] : [])]} rows={roster.map((r: any) => [<>{r.memberNo && <span className="mute">{r.memberNo} </span>}{r.name}</>, r.kind === 'corporate' ? '法人' : '自然人', <span className="mono">{r.idNumber}</span>, ...(comp ? [r.contact, r.beneficialOwner || '无'] : []), int(r.shares), pct(r.shares, total), <><Tag c={PERSON[r.status][1]}>{PERSON[r.status][0]}</Tag>{r.status === 'rejected' && r.reason && <><br /><small className="mute">{r.reason}</small></>}</>,
-          ...(comp && !live ? [r.status === 'pending' ? <div className="acts"><Act label="通过" title={`通过 ${r.name} 的身份核对`} url={`/admin/investors/${r.investorRef}/approve`} note="请对照证件原件核对。通过后资料哈希登记上链，除持股数量外不能再改。" facts={[['证件号码', r.idNumber], ['联系方式', r.contact], ['持股', int(r.shares) + ' 枚']]} done={(x) => `已通过，股东编号 ${x.memberNo}`} /><Act kind="ghost" label="拒绝" title={`拒绝 ${r.name}`} url={`/admin/investors/${r.investorRef}/reject`} note="资料有误时使用。董事更正名册并重新导入后，可以再次核对。" fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已拒绝" /></div>
+          ...(comp && !live ? [r.status === 'pending' ? <div className="acts"><Act label="通过" title={`通过 ${r.name} 的身份核对`} url={`/admin/investors/${r.investorRef}/approve`} note="请对照证件原件核对。通过后资料哈希登记上链，除持股数量外不能再改。" facts={[[idLabel(r.kind), r.idNumber], ['联系方式', r.contact], ['持股', int(r.shares) + ' 枚']]} done={(x) => `已通过，股东编号 ${x.memberNo}`} /><Act kind="ghost" label="拒绝" title={`拒绝 ${r.name}`} url={`/admin/investors/${r.investorRef}/reject`} note="资料有误时使用。董事更正名册并重新导入后，可以再次核对。" fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已拒绝" /></div>
             : ['none', 'sent', 'expired'].includes(r.status) ? <div className="acts"><Act kind="ghost" label={r.status === 'none' ? '生成激活码' : '重新生成'} title={`为 ${r.name} 生成激活码`} url="/admin/init/codes" body={() => ({ id: r.id })} note="原来的激活码立即失效。" done={(x) => { setCodes(x.codes); return x.codes.length ? '激活码已生成，请立即保存' : '请重新生成一次'; }} /></div> : ''] : [])])} />}
       </Step>
 
@@ -117,7 +117,7 @@ export function PortalSetup({ me }: { me: any }) {
   const { company, person: p, shares, total, reason, issued } = d.data;
   return <><h1>{p?.status === 'approved' ? '账户已开通，等待系统启用' : p?.status === 'rejected' ? '身份核对未通过' : '账户已开通，等待身份核对'}</h1>
     <p className="lead">{p?.status === 'rejected' ? `原因：${reason ?? '未填写'}。请联系公司更正登记资料，不需要重新开通账户。` : '系统启用后，这里会自动显示你的资产、交易和资金功能。'}</p>
-    <section style={{ maxWidth: 640 }}><h2>你的登记情况</h2>{p && <Facts items={[...(company ? [['公司', company] as [string, ReactNode]] : []), [p.kind === 'corporate' ? '企业全称' : '姓名', p.name], ['证件号码', p.idNumber], ['联系方式', p.contact], ...(p.beneficialOwner ? [['实际控制人', p.beneficialOwner] as [string, ReactNode]] : []), ['股东编号', p.memberNo || '核对通过后生成'],
+    <section style={{ maxWidth: 640 }}><h2>你的登记情况</h2>{p && <Facts items={[...(company ? [['公司', company] as [string, ReactNode]] : []), [p.kind === 'corporate' ? '企业全称' : '姓名', p.name], [idLabel(p.kind), p.idNumber], ['联系方式', p.contact], ...(p.beneficialOwner ? [['实际控制人', p.beneficialOwner] as [string, ReactNode]] : []), ['股东编号', p.memberNo || '核对通过后生成'],
       ['登记持股', shares ? `${int(shares)} 枚${total ? `，占 ${pct(shares, total)}` : ''}` : '不在当前名册中'], ['股权状态', issued ? '已发行' : '尚未发行']]} />}
       <p className="mute" style={{ marginTop: 14 }}>如有不符，请在系统启用前联系公司更正。</p></section></>;
 }

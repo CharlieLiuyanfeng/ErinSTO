@@ -1,13 +1,15 @@
-// 登录和图形验证码。只用临时数据库,不需要区块链。
+// 登录、图形验证码和准入申请的填写检查。只用临时数据库,不需要区块链。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sto-login-'));
 process.env.DATABASE_URL = process.env.E2E_DATABASE_URL ?? ''; // 必须是空的测试库
 const { buildApp } = await import('../server/main.ts');
 const { closeDb, openDb, q, setMeta } = await import('../server/db.ts');
 const { createUser } = await import('../server/auth.ts');
+const { open } = await import('../server/crypto.ts');
 const { issueCaptcha } = await import('../server/captcha.ts');
 
 let pass = 0, failed = 0;
@@ -73,6 +75,20 @@ await test('新注册的账户不受之前的尝试影响;隔天重新计数', a
 await test('取图接口返回 PNG 且不缓存,不含答案', async () => {
   const r = await app.inject('/api/captcha'), j = r.json();
   assert.equal(r.headers['cache-control'], 'no-store'); assert.deepEqual(Object.keys(j), ['id', 'image']); assert.match(j.image, /^data:image\/png;base64,iVBOR/);
+});
+await test('企业准入申请须填正确的统一社会信用代码,自然人不受影响', async () => {
+  const apply = async (name: string, x: object) => {
+    const r = await app.inject({ method: 'POST', url: '/api/login', payload: { username: name, password: PW, side: 'portal' } });
+    const cookie = String(r.headers['set-cookie']).split(';')[0];
+    const a = await app.inject({ method: 'POST', url: '/api/portal/application', headers: { cookie, 'idempotency-key': randomUUID() }, payload: { name: '示例企业', contact: 'a@example.invalid', beneficialOwner: '示例股东', noProxy: true, ...x } });
+    return { status: a.statusCode, ...a.json() };
+  };
+  const saved = async (name: string) => JSON.parse(open((await q('SELECT i.pii_enc FROM investors i JOIN users u ON u.id=i.user_id WHERE u.username=$1', [name]))[0].pii_enc)).idNumber;
+  await user('corp1'); await user('person1');
+  for (const idNumber of ['440101000000001', '91000000MA00000001']) { const r = await apply('corp1', { kind: 'corporate', idNumber }); assert.equal(r.status, 400); assert.match(r.error, /统一社会信用代码不正确/); }
+  assert.match((await apply('corp1', { kind: 'corporate', idNumber: '' })).error, /统一社会信用代码/);
+  assert.equal((await apply('corp1', { kind: 'corporate', idNumber: ' 91000000 ma0000000n ' })).status, 200); assert.equal(await saved('corp1'), '91000000MA0000000N');
+  assert.equal((await apply('person1', { kind: 'natural', idNumber: 'DEMO-person1' })).status, 200); assert.equal(await saved('person1'), 'DEMO-person1');
 });
 await app.close(); await closeDb(); fs.rmSync(process.env.DATA_DIR!, { recursive: true, force: true });
 console.log(`\n通过 ${pass} 项,失败 ${failed} 项`);
