@@ -5,7 +5,7 @@ import { read, send, signerOf } from './chain.ts';
 import { audit, one, q } from './db.ts';
 import { open, randomHex32, saltedHash, seal } from './crypto.ts';
 import { fail } from './errors.ts';
-import { inviteCount, portalActions, respond } from './corporate.ts';
+import { inviteCount, portalActions, reductionNotices, respond } from './corporate.ts';
 import { cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, reserve, trades, withdrawals, ZERO32, type Person } from './views.ts';
 
 /** 正整数（股数） */
@@ -56,7 +56,7 @@ export function portalRoutes(app: FastifyInstance) {
     const [pos, ds] = await Promise.all([position(p), distributions()]);
     const open = ds.filter((d) => d.status === 'open');
     const claim = await Promise.all(open.map((d) => read<bigint>('DividendDistributor', 'claimable', [BigInt(d.id), p.investorId])));
-    return { market: m, person, position: pos, claimable: claim.reduce((a, b) => a + b, 0n), invites: await inviteCount(p.id) };
+    return { market: m, person, position: pos, claimable: claim.reduce((a, b) => a + b, 0n), invites: await inviteCount(p.id), notices: (await reductionNotices(p)).length };
   });
 
   get('/nav', async () => {
@@ -112,7 +112,7 @@ export function portalRoutes(app: FastifyInstance) {
     }));
   });
 
-  get('/capital', async (u) => { const p = await member(u); return { market: await market(), cash: await read<bigint>('CashVoucher', 'availableOf', [p.investorId]), list: await portalActions(p) }; });
+  get('/capital', async (u) => { const p = await member(u); return { market: await market(), cash: await read<bigint>('CashVoucher', 'availableOf', [p.investorId]), list: await portalActions(p), notices: await reductionNotices(p) }; });
 
   get('/account', async (u) => {
     const p = await personOfUser(u.id);

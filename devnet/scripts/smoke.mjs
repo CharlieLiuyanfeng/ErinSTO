@@ -8,7 +8,7 @@ import { execAsGovernance } from "../lib/safe.mjs";
 
 const started = Date.now();
 const NOTICE = 6, NAV = 1_000_000_000n, PRICE = 1050n, WHY = id("demo-evidence");
-const d = await deployAll({ log: () => {}, noticePeriod: NOTICE });
+const d = await deployAll({ log: () => {}, noticePeriod: NOTICE, rofrEnabled: false }); // 先测直接成交,后面再单独开启优先购买权
 const { provider, sender, safeAddress, contracts: c } = d;
 const a = actions(d);
 const { ShareToken: token, NavOracle: oracle, CashVoucher: cash, ShareExchange: market, CaseController: cases,

@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
   id serial PRIMARY KEY, kind text NOT NULL, name text NOT NULL, price text NOT NULL, shares text NOT NULL, closes_at bigint NOT NULL DEFAULT 0,
   resolution_hash text NOT NULL REFERENCES documents(hash), status text NOT NULL, proposal_id int REFERENCES gov_proposals(id),
   tx_hash text, executed_at bigint, created_by int REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now());
+-- 减资公示期(秒)。closes_at 对减资是公示截止时间。旧版发起的减资两项都是 0
+ALTER TABLE corporate_actions ADD COLUMN IF NOT EXISTS notice_seconds bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS corporate_items (
   action_id int NOT NULL REFERENCES corporate_actions(id), investor_ref int NOT NULL REFERENCES investors(id), offered text NOT NULL, shares text,
   status text NOT NULL, wallet text, consent text, responded_at timestamptz, PRIMARY KEY (action_id, investor_ref));

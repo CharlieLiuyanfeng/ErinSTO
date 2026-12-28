@@ -39,6 +39,10 @@ const order = async (id: string) => (await comp.get('/admin/orders')).orders.fin
 const market = async () => (await comp.get('/admin/register')).market;
 const investor = async (name: string) => (await comp.get('/admin/investors')).list.find((r: any) => r.name === name);
 
+// 部署默认开启优先购买权。先关闭,让直接成交的用例不必等通知期;后面有单独的用例再开启
+if (!only) assert.equal((await market()).rofr.enabled, true, '部署后优先购买权应默认开启');
+if ((await market()).rofr.enabled) await govern({ kind: 'rofr', enabled: false, noticeSeconds: 60 });
+
 await test('权限:角色越权、未登录和错误密码都被拒绝', async () => {
   await refused(h2.get('/admin/overview'), 'FORBIDDEN');
   await refused(comp.post('/admin/deposits/1/confirm', { amount: '1', bankRef: 'x' }), 'FORBIDDEN');
@@ -163,6 +167,7 @@ await test('多签:另一份提案先执行后,旧签名作废并提示重签', 
   assert.equal((await dir[2].post(`/admin/proposals/${a}/sign`)).executed, false); await dir[0].post(`/admin/proposals/${a}/cancel`); await govern({ kind: 'cap', max: '50' });
 });
 await test('优先购买:开启后按持股比例分配,多锁资金退回,关闭后恢复', async () => {
+  await refused(dir[0].post('/admin/proposals', { kind: 'rofr', enabled: true, noticeSeconds: 31 * 86400 }), 'BAD_REQUEST');
   await govern({ kind: 'rofr', enabled: true, noticeSeconds: Number(process.env.E2E_ROFR_SECONDS ?? 12) });
   const id = await sell(await as('holder01'), '100', '10.00');
   assert.equal((await order(id)).status, 'rofr');
@@ -318,9 +323,32 @@ await test('回购:须股东签名和公司资金,付款与注销同时完成', 
   const a = await pos(h2), pay = 40n * BigInt(m0.price.minPrice); assert.equal(BigInt(b.balance) - BigInt(a.balance), 40n); assert.equal(BigInt(a.cash.available) - BigInt(b.cash.available), pay); assert.equal(c0 - await companyCash(), pay);
   assert.equal(BigInt(m0.supply) - BigInt((await market()).supply), 40n); assert.equal((await capital(id)).status, 'executed'); assert.equal((await h2.get('/portal/cash')).ledger[0].what, '公司回购款');
 });
+await test('减资公示:默认 45 天且可设置,期满前不能提交,改设置不影响已发起的减资', async () => {
+  assert.equal((await market()).reduceNotice, 45 * 86400);
+  for (const c of [comp, h2]) await refused(c.post('/admin/capital/notice', { seconds: 1 }), 'FORBIDDEN');
+  for (const seconds of [0, 1.5, 366 * 86400]) await refused(dir[0].post('/admin/capital/notice', { seconds }), 'BAD_REQUEST');
+  await refused(dir[0].post('/admin/capital/notice', { seconds: 60, pin: '000000' }), 'BAD_SECRET');
+  const ev = await resolution(), body = { kind: 'reduce', name: '示例公示', shares: '10', price: '1', evidenceHash: ev };
+  const { id } = await dir[0].post('/admin/capital', body), x = await capital(id), now = (await market()).now;
+  assert.equal(x.notice, 45 * 86400); assert.equal(x.waiting, true); assert.ok(Math.abs(x.closesAt - now - 45 * 86400) < 60);
+  await dir[0].post('/admin/capital/notice', { seconds: 15 }); assert.equal((await market()).reduceNotice, 15); assert.equal((await capital(id)).closesAt, x.closesAt);
+  await refused(dir[0].post(`/admin/capital/${id}/submit`), 'IN_NOTICE');
+  // 在册股东能看到公示和决议,未持股的人看不到
+  const n = (await h2.get('/portal/capital')).notices; assert.equal(n.length, 1); assert.equal(n[0].shares, '10'); assert.equal((await h2.get('/portal/summary')).notices, 1); assert.ok((await h2.req('GET', '/docs/' + ev)).text.includes('虚构决议'));
+  assert.equal((await n1.get('/portal/capital')).notices.length, (await pos(n1)).balance === '0' ? 0 : 1);
+  await dir[0].post(`/admin/capital/${id}/cancel`); assert.equal((await h2.get('/portal/capital')).notices.length, 0); await refused(h2.req('GET', '/docs/' + ev), 'NOT_FOUND');
+  // 取消后可以用同一份决议按新的公示期重新发起
+  const again = (await dir[0].post('/admin/capital', body)).id, todo = async () => (await dir[0].get('/admin/overview')).todos.find((t: any) => t.page === 'capital')?.n ?? 0;
+  const before = await todo(); await refused(dir[0].post(`/admin/capital/${again}/submit`), 'IN_NOTICE');
+  await until('公示期满', async () => !(await capital(again)).waiting); assert.equal(await todo(), before + 1);
+  const { proposalId } = await dir[0].post(`/admin/capital/${again}/submit`); assert.match((await dir[0].get('/admin/proposals')).items.find((p: any) => p.id === proposalId).title, /已公示 15 秒/);
+  await dir[0].post(`/admin/proposals/${proposalId}/cancel`); await dir[0].post(`/admin/capital/${again}/cancel`);
+});
 await test('减资:等比注销并退款,撤销全部挂单;签署期间持股变化须重新提交', async () => {
+  await dir[0].post('/admin/capital/notice', { seconds: 5 });
   const m0 = await market(), lo = plainPrice(m0.price.minPrice), total = 10000n, { id } = await dir[0].post('/admin/capital', { kind: 'reduce', name: '示例减资', shares: String(total), price: '2.50', evidenceHash: await resolution() });
   assert.equal((await capital(id)).items.reduce((s: bigint, i: any) => s + BigInt(i.shares), 0n), total); assert.ok(!(await h2.get('/portal/capital')).list.some((x: any) => x.id === id));
+  await until('公示期满', async () => !(await capital(id)).waiting);
   const p1 = (await dir[0].post(`/admin/capital/${id}/submit`)).proposalId; await dir[0].post(`/admin/proposals/${p1}/sign`);
   const o = await sell(h2, '2000', lo); await n1.post(`/portal/orders/${o}/buy`, { amount: '1000', price: lo });
   await refused(dir[1].post(`/admin/proposals/${p1}/sign`), 'STALE_PROPOSAL'); await dir[0].post(`/admin/proposals/${p1}/cancel`);
