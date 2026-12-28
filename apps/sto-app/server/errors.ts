@@ -1,6 +1,8 @@
 /** 业务错误:message 直接展示给用户 */
 export class AppError extends Error {
   status: number; code: string;
+  /** 下次登录须填图形验证码，网页据此显示 */
+  captcha?: boolean;
   constructor(message: string, code = 'BAD_REQUEST', status = 400) { super(message); this.code = code; this.status = status; }
 }
 export const fail = (m: string, code?: string, status?: number): never => { throw new AppError(m, code, status); };

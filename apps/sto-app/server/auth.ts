@@ -5,6 +5,7 @@ import type { Hex } from 'viem';
 import { audit, one, q, tx } from './db.ts';
 import { checkSecret, hashSecret, seal, sha, token } from './crypto.ts';
 import { config } from './config.ts';
+import { issueCaptcha, takeCaptcha } from './captcha.ts';
 import { AppError, fail } from './errors.ts';
 
 export const ROLES = ['shareholder', 'director', 'compliance', 'nav_submitter', 'nav_reviewer', 'auditor', 'treasurer', 'treasury_reviewer', 'reconciler'] as const;
@@ -14,6 +15,8 @@ declare module 'fastify' { interface FastifyRequest { user: User } }
 
 const COOKIE = 'sto_session';
 const MAX_FAIL = 5, LOCK_MIN = 15;
+/** 股东登录连续错误这么多次后，须填图形验证码；隔一天没有再错就重新计 */
+const CAPTCHA_AFTER = 2;
 
 export async function createUser(u: { username: string; password: string; pin: string; role: Role; displayName: string; privateKey?: Hex; walletActive?: boolean }): Promise<number> {
   const pw = await hashSecret(u.password), pin = await hashSecret(u.pin);
@@ -54,15 +57,36 @@ export const str = (v: unknown, label: string, max = 200): string => {
 const checkPassword = (p: string) => { if (p.length < 8) fail('登录密码至少 8 位'); return p; };
 const checkPin = (p: string) => { if (!/^\d{6}$/.test(p)) fail('交易密码须为 6 位数字'); return p; };
 
+const failLogin = (m: string, code: string, status: number, captcha: boolean): never => { const e = new AppError(m, code, status); e.captcha = captcha; throw e; };
+const forgetFailures = (username: string) => q('DELETE FROM login_failures WHERE name_hash=$1', [sha(username)]);
+/** 先记一次失败再校验密码，避免并发请求绕过；登录成功后清零。返回含本次在内的次数 */
+async function countLogin(username: string): Promise<number> {
+  await q("DELETE FROM login_failures WHERE updated_at < now() - interval '1 day'");
+  return (await one(`INSERT INTO login_failures(name_hash,n) VALUES ($1,1)
+    ON CONFLICT (name_hash) DO UPDATE SET n=login_failures.n+1, updated_at=now() RETURNING n`, [sha(username)]))!.n;
+}
+
 export function authRoutes(app: FastifyInstance) {
+  app.get('/api/captcha', async (_req, reply) => { reply.header('cache-control', 'no-store'); return issueCaptcha(); });
   app.post('/api/login', async (req, reply) => {
     const b = req.body as any;
-    const u = await one('SELECT * FROM users WHERE username=$1 AND NOT disabled', [str(b?.username, '用户名')]);
-    if (!u) { await hashSecret('x'); return fail('用户名或密码不正确', 'BAD_LOGIN', 401); }
-    try { await verify(u.id, str(b?.password, '密码'), 'pw_hash', '密码'); } catch (e) {
-      if (e instanceof AppError && e.code === 'BAD_SECRET') fail('用户名或密码不正确', 'BAD_LOGIN', 401);
+    const username = str(b?.username, '用户名'), password = str(b?.password, '密码');
+    const u = await one('SELECT * FROM users WHERE username=$1 AND NOT disabled', [username]);
+    // 管理人员从后台登录不用验证码，其余一律计数，包括从后台入口试股东账户
+    const fromAdmin = b.side === 'admin', counted = !(fromAdmin && u && u.role !== 'shareholder');
+    const n = counted ? await countLogin(username) : 0, captcha = !fromAdmin && n >= CAPTCHA_AFTER;
+    if (n > CAPTCHA_AFTER) {
+      // 后台没有验证码：股东账户连错后在那里一律按密码错误处理，否则可以绕过门户的验证码
+      if (fromAdmin) { await hashSecret('x'); return fail('用户名或密码不正确', 'BAD_LOGIN', 401); }
+      if (!b.captchaId || !b.captcha) failLogin('请输入图形验证码', 'CAPTCHA_REQUIRED', 401, true);
+      if (!takeCaptcha(b.captchaId, b.captcha)) failLogin('图形验证码不正确或已过期，请重新输入', 'BAD_CAPTCHA', 401, true);
+    }
+    if (!u) { await hashSecret('x'); return failLogin('用户名或密码不正确', 'BAD_LOGIN', 401, captcha); }
+    try { await verify(u.id, password, 'pw_hash', '密码'); } catch (e) {
+      if (e instanceof AppError && e.code === 'BAD_SECRET') failLogin('用户名或密码不正确', 'BAD_LOGIN', 401, captcha);
       throw e;
     }
+    if (counted) await forgetFailures(username);
     // 门户和后台是两个入口，角色不符直接拒绝
     const side = u.role === 'shareholder' ? 'portal' : 'admin';
     if (b.side && b.side !== side) fail(side === 'admin' ? '管理人员请从管理后台登录' : '股东请从股东门户登录', 'WRONG_SIDE', 403);
@@ -78,6 +102,7 @@ export function authRoutes(app: FastifyInstance) {
     const username = str(b?.username, '用户名', 40);
     if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username)) fail('用户名须为 3 至 40 位字母、数字或 _ . -');
     const id = await createUser({ username, password: checkPassword(str(b.password, '登录密码')), pin: checkPin(str(b.pin, '交易密码')), role: 'shareholder', displayName: username });
+    await forgetFailures(username); // 注册前有人试过这个用户名的，不影响新账户
     await audit(id, '注册账户');
     return { ok: true };
   });

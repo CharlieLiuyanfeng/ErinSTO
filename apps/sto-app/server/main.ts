@@ -39,7 +39,7 @@ export async function buildApp() {
     const x = (e as any).validation || (e as any).statusCode < 500 && !(e instanceof AppError) ? new AppError('请求格式不正确', 'BAD_REQUEST', (e as any).statusCode ?? 400) : explain(e);
     if (x.status >= 500) req.log.error(e);
     // 内部错误不把细节返回给浏览器
-    reply.status(x.status).send({ error: x.code === 'INTERNAL' ? '系统内部错误，请稍后重试' : x.message, code: x.code });
+    reply.status(x.status).send({ error: x.code === 'INTERNAL' ? '系统内部错误，请稍后重试' : x.message, code: x.code, ...(x.captcha ? { captcha: true } : {}) });
   });
   authRoutes(app); portalRoutes(app); adminRoutes(app);
   app.get('/api/docs/:hash', { preHandler: need() }, async (req: any, reply) => {

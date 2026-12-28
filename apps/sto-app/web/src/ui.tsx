@@ -2,17 +2,18 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { createRoot } from 'react-dom/client';
 import { CHAIN_NAME } from '../../shared/chain-name.ts';
 import { span } from '../../shared/duration.ts';
+import { ICP_NUMBER, ICP_URL } from '../../shared/icp.ts';
 import './app.css';
 
 // ---------- 请求 ----------
-export class ApiError extends Error { code: string; constructor(m: string, c: string) { super(m); this.code = c; } }
+export class ApiError extends Error { code: string; captcha: boolean; constructor(m: string, c: string, captcha = false) { super(m); this.code = c; this.captcha = captcha; } }
 async function call(method: string, url: string, body?: unknown, key?: string): Promise<any> {
   let r: Response;
   try {
     r = await fetch('/api' + url, { method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(key ? { 'idempotency-key': key } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
   } catch { throw new ApiError('网络连接失败。如果刚才在提交，请先刷新查看结果', 'NETWORK'); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { if (r.status === 401 && j.code === 'UNAUTHENTICATED') window.dispatchEvent(new Event('signed-out')); throw new ApiError(j.error ?? '请求失败', j.code ?? ''); }
+  if (!r.ok) { if (r.status === 401 && j.code === 'UNAUTHENTICATED') window.dispatchEvent(new Event('signed-out')); throw new ApiError(j.error ?? '请求失败', j.code ?? '', j.captcha === true); }
   return j;
 }
 export const getJson = (url: string) => call('GET', url);
@@ -169,16 +170,23 @@ export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; 
 }
 function Login({ side, title, done }: { side: string; title: string; done: (u: any) => void }) {
   const [reg, setReg] = useState(false), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  // 验证码：undefined 表示还不需要，null 表示正在取图或没取到
+  const [cap, setCap] = useState<{ id: string; image: string } | null | undefined>(undefined);
+  const renew = async () => { setV((o: any) => ({ ...o, captcha: '' })); setCap(null); try { setCap(await getJson('/captcha')); } catch (e: any) { setErr(e.message); } };
   const go = async (e: FormEvent) => {
-    e.preventDefault(); setBusy(true); setErr('');
-    try { if (reg) await postJson('/register', v); await postJson('/login', { username: v.username, password: v.password, side }); done(await getJson('/me')); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    e.preventDefault(); if (busy) return; setBusy(true); setErr('');
+    try { if (reg) await postJson('/register', v); await postJson('/login', { username: v.username, password: v.password, side, captchaId: cap?.id, captcha: v.captcha }); done(await getJson('/me')); } catch (e: any) { setErr(e.message); if (e.captcha || cap !== undefined) await renew(); } finally { setBusy(false); }
   };
   const F = (f: FieldDef) => <Field f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />;
-  return <form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{reg ? '注册后填写准入申请，由合规官审核。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p><p className="mute">运行在 {CHAIN_NAME} 链上 · 本地测试环境</p>
+  return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{reg ? '注册后填写准入申请，由合规官审核。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p><p className="mute">运行在 {CHAIN_NAME} 链上 · 本地测试环境</p>
     {F({ name: 'username', label: '用户名' })}{F({ name: 'password', label: '登录密码', type: 'password', hint: reg ? '至少 8 位' : undefined })}
     {reg && F({ name: 'pin', label: '交易密码', type: 'password', hint: '6 位数字，每次签名时使用' })}
+    {!reg && cap !== undefined && <div className="captcha"><label className="field"><span>图形验证码</span>
+      <input inputMode="numeric" maxLength={4} autoComplete="off" required placeholder="图中 4 位数字" value={v.captcha ?? ''} onChange={(e) => setV((o: any) => ({ ...o, captcha: e.target.value }))} /></label>
+      <button type="button" onClick={renew} aria-label="换一张验证码">{cap ? <img src={cap.image} alt="图形验证码，内容为 4 位数字" width={140} height={48} /> : '点击重新获取'}</button><small>看不清时点图片换一张</small></div>}
     {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy}>{reg ? '注册并登录' : '登录'}</button>
-    {side === 'portal' && <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={() => { setReg(!reg); setErr(''); }}>{reg ? '已有账户，去登录' : '新投资人注册'}</button></p>}</form>;
+    {side === 'portal' && <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={() => { setReg(!reg); setErr(''); }}>{reg ? '已有账户，去登录' : '新投资人注册'}</button></p>}</form>
+    {side === 'portal' && <footer className="icp"><a href={ICP_URL} target="_blank" rel="noopener noreferrer">{ICP_NUMBER}</a></footer>}</div>;
 }
 export function Secrets() {
   return <Act kind="ghost" label="修改密码" title="修改密码" url="/me/secrets" pin={false} fields={[{ name: 'current', label: '当前登录密码', type: 'password' }, { name: 'password', label: '新登录密码', type: 'password', optional: true }, { name: 'pin', label: '新交易密码', type: 'password', optional: true }]} done="密码已修改" />;

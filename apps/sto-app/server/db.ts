@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS users (
   role text NOT NULL, display_name text NOT NULL, disabled boolean NOT NULL DEFAULT false,
   failures int NOT NULL DEFAULT 0, locked_until timestamptz, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS sessions (token_hash text PRIMARY KEY, user_id int NOT NULL REFERENCES users(id), expires_at timestamptz NOT NULL);
+-- 股东登录的连续失败次数,决定是否要图形验证码。按用户名的哈希记,不存在的用户名也记,以免泄露哪些账户存在
+CREATE TABLE IF NOT EXISTS login_failures (name_hash text PRIMARY KEY, n int NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS wallets (
   address text PRIMARY KEY, user_id int NOT NULL REFERENCES users(id), key_enc text NOT NULL,
   active boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
