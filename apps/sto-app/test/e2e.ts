@@ -8,6 +8,7 @@ if (process.env.E2E_DATABASE_URL) process.env.DATABASE_URL = process.env.E2E_DAT
 process.env.SEED_HOLDERS ??= '6';
 const { boot, buildApp } = await import('../server/main.ts');
 const { seed } = await import('../scripts/seed.ts');
+const { propose } = await import('../server/gov.ts');
 const { closeDb, q } = await import('../server/db.ts');
 const { syncEvents } = await import('../server/indexer.ts');
 const { startKeeper } = await import('../server/keeper.ts');
@@ -289,6 +290,24 @@ await test('换钱包:多签批准后迁移持股,人数不变,新钱包可交�
   const a = await pos(h3); assert.equal(a.balance, b.balance); assert.equal(a.available, b.available); assert.equal(await held(r.oldWallet), '0'); assert.equal(await held(r.newWallet), b.balance); assert.equal((await market()).holderCount, m.holderCount);
   assert.equal((await h3.get('/portal/account')).wallets.find((w: any) => w.active).address, r.newWallet); await h3.post(`/portal/orders/${await sell(h3, '10', plainPrice((await market()).price.minPrice))}/cancel`);
 });
+await test('换钱包案件过期:旧钱包一直停用,合规官驳回后恢复,可以重新申请', async () => {
+  // 只为这一项把案件有效期改短,结束前改回
+  const timing = async (ttl: number) => { const { id: by } = (await q("SELECT id FROM users WHERE username='director1'"))[0], id = await propose(by, { kind: 'test', title: '案件有效期', detail: {}, contract: 'CaseController', fn: 'setCaseTiming', args: [0, ttl] }); for (const d of dir.slice(0, 3)) await d.post(`/admin/proposals/${id}/sign`); };
+  const request = async () => (await comp.get('/admin/cases')).requests[0], price = plainPrice((await market()).price.minPrice), b = await pos(h4);
+  await timing(20);
+  let c: any, r: any, p: any;
+  try {
+    await h4.post('/portal/wallet-requests', { reason: '虚构原因' }); r = await request();
+    c = await comp.post('/admin/cases', { kind: 'replace', requestId: r.id, evidenceHash: await comp.doc('核实二.txt', '虚构核实记录二') }); p = await comp.post('/admin/proposals', { kind: 'case', caseId: c.caseId });
+  } finally { await timing(30 * 86400); }
+  await until('案件过期', async () => (await request()).status === 'expired');
+  assert.equal((await h4.get('/portal/account')).requests[0].status, 'expired'); assert.ok((await comp.get('/admin/overview')).todos.some((t: any) => t.text.includes('已过期')));
+  await refused(dir[0].post(`/admin/proposals/${p.id}/sign`), /./); await refused(sell(h4, '10', price), /./); await refused(h4.post('/portal/wallet-requests', { reason: '再次申请' }), 'EXISTS');
+  await refused(dir[0].post(`/admin/cases/${c.caseId}/reject`), 'FORBIDDEN'); await comp.post(`/admin/cases/${c.caseId}/reject`);
+  assert.equal((await request()).status, 'rejected'); assert.equal((await dir[0].get('/admin/proposals')).items.find((x: any) => x.id === p.id).status, 'cancelled'); assert.equal((await pos(h4)).balance, b.balance);
+  await h4.post(`/portal/orders/${await sell(h4, '10', price)}/cancel`);
+  await h4.post('/portal/wallet-requests', { reason: '再次申请' }); assert.equal((await request()).status, 'requested');
+});
 await test('特殊划转:合规官不能单独执行,多签后到账', async () => {
   const f = await investor('示例股东02'), t = await investor('孙示例'), c = await comp.post('/admin/cases', { kind: 'transfer', investor: f.id, to: [{ investor: t.id, amount: '7' }], evidenceHash: await comp.doc('判决.txt', '虚构') });
   const b = await pos(n1); assert.equal((await investor('孙示例')).balance, b.balance); await govern({ kind: 'case', caseId: c.caseId }, comp); assert.equal(BigInt((await pos(n1)).balance) - BigInt(b.balance), 7n);
@@ -303,7 +322,12 @@ await test('净值更新:双人复核,公示期暂停成交,生效后区间改�
   await until('新净值生效', async () => { const m = await market(); return m.navState === 1 && m.price.navPerToken === '12000000'; }); assert.equal((await market()).price.minPrice, '840');
   assert.ok((await h2.req('GET', '/docs/' + h)).text.includes('虚构报告二'));
 });
-await test('浮动区间:多签改为 5% 后按新区间校验', async () => { assert.equal((await market()).maxBandBps, 5000); for (const bps of [0, 5001, 1.5]) await refused(dir[0].post('/admin/proposals', { kind: 'band', bps }), 'BAD_REQUEST'); await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand');
+await test('浮动区间:多签改为 5% 后按新区间校验', async () => { assert.equal((await market()).maxBandBps, 5000); for (const bps of [0, 5001, 1.5]) await refused(dir[0].post('/admin/proposals', { kind: 'band', bps }), 'BAD_REQUEST');
+  const was = (await market()).price, before = BigInt((await pos(h2)).available), out = await sell(h2, '10', plainPrice(was.maxPrice)), inside = await sell(h2, '10', plainPrice(String(BigInt(was.navPerToken) / 10000n)));
+  await govern({ kind: 'band', bps: 500 }); const want = Number((await market()).price.navPerToken) * 1.05 / 10000; await until('区间生效', async () => (await market()).price.maxPrice === String(Math.floor(want + 1e-6))); await refused(sell(h2, '1', plainPrice(String(Math.floor(want + 1e-6) + 1))), 'PriceOutOfBand');
+  // 已有挂单:越界的失效并解锁,仍在区间内的不受影响
+  await until('越界挂单关闭', async () => (await order(out)).status === 'expired_band' && BigInt((await pos(h2)).available) === before - 10n); await until('恢复交易', async () => (await market()).tradable);
+  assert.equal((await order(inside)).status, 'open'); await h2.post(`/portal/orders/${inside}/cancel`);
   // 放宽至少等 48 小时(本地链的公示期只有几秒),生效前可由多签撤销
   await refused(dir[0].post('/admin/proposals', { kind: 'bandCancel' }), 'CLOSED'); await govern({ kind: 'band', bps: 3000 });
   const m = await market(); assert.equal(m.bandBps, 500); assert.equal(m.scheduled.band.bps, 3000); assert.ok(m.scheduled.band.at - m.now > 47 * 3600); assert.equal((await h2.get('/portal/nav')).market.scheduled.band.bps, 3000);

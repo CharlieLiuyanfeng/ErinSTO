@@ -35,7 +35,7 @@ await test('一次性密码登录后,设好密码前什么都不能做', async (
   const r = await login('boss', TEMP, 'admin'); assert.equal(r.status, 200);
   assert.equal((await call('GET', '/me', r.cookie)).first, true);
   for (const u of ['/admin/overview', '/admin/init']) { const x = await call('GET', u, r.cookie); if (x.status !== 404) assert.equal(x.code, 'FIRST_LOGIN', u); }
-  assert.equal((await call('POST', '/me/secrets', r.cookie, { current: TEMP, password: PW })).code, 'FIRST_LOGIN');
+  assert.equal((await call('POST', '/me/password', r.cookie, { current: TEMP, password: PW })).code, 'FIRST_LOGIN');
   const { totp } = await call('GET', '/me/first', r.cookie), code = totpAt(totp.secret, stepNow());
   assert.equal((await call('GET', '/me/first', r.cookie)).totp.secret, totp.secret, '刷新页面不能换密钥');
   assert.match(totp.qr, /^data:image\/svg/);
@@ -75,7 +75,7 @@ await test('股东补发密码后不需要绑定验证器', async () => {
 });
 await test('管理人员改密码也要 12 位', async () => {
   await createUser({ username: 'rev', role: 'treasury_reviewer', displayName: '复核', password: PW, pin: PIN }); const { cookie } = await login('rev', PW, 'admin');
-  assert.equal((await call('POST', '/me/secrets', cookie, { current: PW, password: 'only8chr' })).status, 400);
+  assert.equal((await call('POST', '/me/password', cookie, { current: PW, password: 'only8chr' })).status, 400);
 });
 await test('管理人员名单:缺人、重名、一人两岗都不接受', async () => {
   const keys = { governanceSigners: ['0x1', '0x2'], compliance: '0x3', navSubmitter: '0x4', navReviewer: '0x5', auditor: '0x6', treasurer: '0x7', treasuryReviewer: '0x8', reconciler: '0x9' };

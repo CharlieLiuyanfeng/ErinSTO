@@ -18,6 +18,7 @@
     "reset": "node scripts/reset.ts",
     "test:login": "node test/login.ts",
     "test:first": "node test/first-login.ts",
+    "test:resets": "node test/resets.ts",
     "test:init": "node test/init.ts",
     "e2e": "node test/e2e.ts"
   },

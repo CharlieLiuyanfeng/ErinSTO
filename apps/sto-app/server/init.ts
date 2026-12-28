@@ -92,7 +92,7 @@ export async function importRoster(userId: number, rows: RosterRow[]): Promise<{
 // ---------- 激活码 ----------
 const ABC = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 32 个字符，去掉 0 O 1 I
 const normCode = (s: string) => s.normalize('NFKC').toUpperCase().replace(/[^0-9A-Z]/g, '');
-const newCode = () => Array.from({ length: 4 }, () => Array.from({ length: 4 }, () => ABC[randomInt(ABC.length)]).join('')).join('-');
+export const newCode = () => Array.from({ length: 4 }, () => Array.from({ length: 4 }, () => ABC[randomInt(ABC.length)]).join('')).join('-');
 
 /** 为还没开通的股东生成一次性激活码，原来的码随即失效。明文只在这次返回，数据库只存哈希 */
 export async function issueCodes(userId: number, only?: number): Promise<{ name: string; contact: string; code: string; expiresAt: string }[]> {

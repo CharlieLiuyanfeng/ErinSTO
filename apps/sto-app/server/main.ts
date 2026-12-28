@@ -18,6 +18,7 @@ import { AppError } from './errors.ts';
 import { openBytes, randomHex32 } from './crypto.ts';
 import { adoptExisting } from './launch.ts';
 import { initRoutes } from './routes-init.ts';
+import { resetRoutes } from './resets.ts';
 import { CHAIN_NAME } from '../shared/chain-name.ts';
 
 export async function boot() {
@@ -47,7 +48,7 @@ export async function buildApp() {
     // 内部错误不把细节返回给浏览器
     reply.status(x.status).send({ error: x.code === 'INTERNAL' ? '系统内部错误，请稍后重试' : x.message, code: x.code, ...(x.captcha ? { captcha: true } : {}) });
   });
-  authRoutes(app); portalRoutes(app); adminRoutes(app); initRoutes(app);
+  authRoutes(app); portalRoutes(app); adminRoutes(app); initRoutes(app); resetRoutes(app);
   app.get('/api/docs/:hash', { preHandler: need() }, async (req: any, reply) => {
     const d = await one(`SELECT d.name,d.mime,d.content,d.sealed,EXISTS(SELECT 1 FROM nav_reports r WHERE r.report_hash=d.hash AND r.status='approved') AS public FROM documents d WHERE hash=$1`, [String(req.params.hash).toLowerCase()]);
     // 股东只能下载已通过复核的净值报告,以及与自己有关的增资、回购、减资决议
