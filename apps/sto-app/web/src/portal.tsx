@@ -1,3 +1,4 @@
+import { PortalSetup } from './setup.tsx';
 import { useState } from 'react';
 import { keccak256 } from 'viem/utils';
 import { PortalCapital } from './capital.tsx';
@@ -85,10 +86,10 @@ function Mine() {
 
 function Cash() {
   const d = useData('/portal/cash'); if (!d.data) return <Loading d={d} />;
-  const { cash, reserve, ledger, deposits, withdrawals } = d.data;
+  const { cash, custodyName, reserve, ledger, deposits, withdrawals } = d.data;
   return <><h1>可用资金 <span className="key">{money(cash.available)} 元</span></h1><p className="lead">余额是链上凭证，对应托管账户里的等额法币，只能用于买入、认购增资和出金。分红、回购款和减资退款也会进入这里。</p>
     <Figs items={[['总额', money(cash.total) + ' 元'], ['锁定中', money(cash.locked) + ' 元', '出金处理中或优先认购'], ['欠款', money(cash.debt) + ' 元']]} />
-    <div className="acts"><Act small={false} label="申报入金" title="申报入金" url="/portal/deposits" pin={false} done="已申报，等待出纳核对" note="请先用本人实名账户把款项打入托管账户，再填写这笔转账的信息。出纳核对到账、第二人复核后入账。"
+    <div className="acts"><Act small={false} label="申报入金" title="申报入金" url="/portal/deposits" pin={false} done="已申报，等待出纳核对" note={`请先用本人实名账户把款项打入托管账户${custodyName ? `「${custodyName}」` : ''}，再填写这笔转账的信息。出纳核对到账、第二人复核后入账。`}
       fields={[{ name: 'amount', label: '金额（元）', type: 'number' }, { name: 'payer', label: '付款户名', hint: '须与准入资料里的实名一致' }, { name: 'bankRef', label: '银行流水号' }]} />
       <Act small={false} kind="ghost" label="申请出金" title="申请出金" url="/portal/withdrawals" done="已提交，金额已锁定" note="提交后金额立即锁定。付款只打回你本人的实名账户。" fields={[{ name: 'amount', label: '金额（元）', type: 'number', hint: `最多 ${money(cash.available)}` }]} /></div>
     <h2>入金申报</h2><Table empty="没有入金申报" head={['时间', '#金额（元）', '银行流水号', '状态', '说明', '']} rows={deposits.map((x: any) => [time(x.createdAt), money(x.amount), x.bankRef, st(DEP, x.status), x.note ?? '', x.status === 'declared' ? <div className="acts"><Act kind="ghost" label="撤回" title="撤回入金申报" url={`/portal/deposits/${x.id}/withdraw`} pin={false} done="已撤回" /></div> : ''])} />
@@ -113,11 +114,11 @@ function Dividends() {
       x.status === 'open' && !x.claimed && x.amount !== '0' ? <div className="acts"><Act label="领取" title={`领取 ${x.name}`} url={`/portal/dividends/${x.id}/claim`} facts={[['金额', money(x.amount) + ' 元']]} done="已领取，金额已计入可用资金" /></div> : ''])} /></>;
 }
 
-function Account() {
+function Account({ live }: { live: boolean }) {
   const d = useData('/portal/account'); const [corp, setCorp] = useState(false);
   if (!d.data) return <Loading d={d} />;
   const { person, application: a, wallets, requests, username } = d.data;
-  const can = !a || a.status === 'rejected';
+  const can = live && (!a || a.status === 'rejected');
   return <><h1>账户</h1><div className="two"><section><h2>准入资料</h2>
     {person ? <Facts items={[['状态', a.status === 'approved' ? <Tag c="k">已准入</Tag> : a.status === 'pending' ? <Tag c="y">审核中</Tag> : <Tag c="r">未通过</Tag>], ...(a.reason ? [['原因', a.reason] as [string, any]] : []), ['股东编号', person.memberNo || '通过后生成'], [person.kind === 'corporate' ? '企业全称' : '姓名', person.name], ['证件号码', person.idNumber], ['联系方式', person.contact], ...(person.beneficialOwner ? [['实际控制人', person.beneficialOwner] as [string, any]] : []), ['KYC 到期', person.kycExpiry ? time(person.kycExpiry).slice(0, 10) : '未设置']]} /> : <p className="mute">还没有提交准入申请。</p>}
     {can && <div style={{ marginTop: 16 }}><label className="check"><input type="checkbox" checked={corp} onChange={(e) => setCorp(e.target.checked)} /><span>以企业名义申请</span></label>
@@ -126,9 +127,9 @@ function Account() {
     <section><h2>登录与钱包</h2><Facts items={[['用户名', username], ...wallets.flatMap((w: any): [string, any][] => [[w.active ? '当前钱包' : '未启用或已停用', <span className="mono">{w.address}</span>],
       ['股权数量', <>{int(w.balance)} 枚{w.active && w.available !== w.balance && <span className="mute">（可出售 {int(w.available)} 枚）</span>}</>]])]} />
       <p className="mute" style={{ margin: '12px 0' }}>钱包密钥由系统加密托管，每次签名都需要你的交易密码。</p>
-      <div className="acts"><Secrets />{a?.status === 'approved' && <Act kind="ghost" label="申请更换钱包" title="申请更换钱包" url="/portal/wallet-requests" note="怀疑密钥泄露时使用。合规官发起后旧钱包立即停用、挂单撤销，治理多签批准后持股整体迁到新钱包。" fields={[{ name: 'reason', label: '更换原因', type: 'textarea' }]} done="申请已提交" />}</div>
+      <div className="acts"><Secrets />{live && a?.status === 'approved' && <Act kind="ghost" label="申请更换钱包" title="申请更换钱包" url="/portal/wallet-requests" note="怀疑密钥泄露时使用。合规官发起后旧钱包立即停用、挂单撤销，治理多签批准后持股整体迁到新钱包。" fields={[{ name: 'reason', label: '更换原因', type: 'textarea' }]} done="申请已提交" />}</div>
       {requests.length > 0 && <><h2>更换记录</h2><Table empty="" head={['时间', '原因', '状态']} rows={requests.map((r: any) => [time(r.created_at), r.reason, ({ requested: '待合规官处理', proposed: '待治理多签批准', done: '已完成', rejected: '已驳回' } as any)[r.status]])} /></>}</section></div></>;
 }
 
-mount(<Shell side="portal" title="股东门户" tabs={() => [['home', '资产总览'], ['nav', '净值与区间'], ['market', '交易大厅'], ['mine', '我的挂单与成交'], ['cash', '资金'], ['dividends', '分红'], ['capital', '增资与回购'], ['account', '账户']]}
-  pages={(p, _me, go) => p === 'home' ? <Home go={go} /> : p === 'nav' ? <Nav /> : p === 'market' ? <Market /> : p === 'mine' ? <Mine /> : p === 'cash' ? <Cash /> : p === 'dividends' ? <Dividends /> : p === 'capital' ? <PortalCapital /> : <Account />} />);
+mount(<Shell side="portal" title="股东门户" tabs={(me) => !me.live ? [['home', '开通进度'], ['account', '账户']] : [['home', '资产总览'], ['nav', '净值与区间'], ['market', '交易大厅'], ['mine', '我的挂单与成交'], ['cash', '资金'], ['dividends', '分红'], ['capital', '增资与回购'], ['account', '账户']]}
+  pages={(p, me, go) => !me.live && p === 'home' ? <PortalSetup me={me} /> : p === 'home' ? <Home go={go} /> : p === 'nav' ? <Nav /> : p === 'market' ? <Market /> : p === 'mine' ? <Mine /> : p === 'cash' ? <Cash /> : p === 'dividends' ? <Dividends /> : p === 'capital' ? <PortalCapital /> : <Account live={me.live} />} />);

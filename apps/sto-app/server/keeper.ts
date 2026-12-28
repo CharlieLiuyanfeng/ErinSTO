@@ -25,7 +25,8 @@ export function startKeeper(key: Hex, seconds: number, log: (m: string) => void)
       if (has('DividendDistributor')) for (const d of await distributions()) if (d.status === 'approved' && d.recordAt < now) await run(`第 ${d.id} 次分红生成快照`, 'DividendDistributor', 'finalizeSnapshot', [BigInt(d.id)]);
       const [navs, bands, versions] = await Promise.all([events('NavOracle', 'NavReviewed'), events('NavOracle', 'BandScheduled'), events('NavOracle', 'PriceVersionCreated')]);
       const lastV = versions.at(-1)?.ts ?? 0;
-      const due = [...navs.filter((e) => e.args.approved && !versions.some((v) => v.args.navId === e.args.navId)), ...bands].some((e) => Number(e.args.effectiveAt) <= now && Number(e.args.effectiveAt) > 0 && (e.name === 'NavReviewed' || Number(e.args.effectiveAt) > lastV));
+      // 首个净值之前没有价格版本，区间单独到期不需要处理，会随首个净值一起生效
+      const due = [...navs.filter((e) => e.args.approved && !versions.some((v) => v.args.navId === e.args.navId)), ...(versions.length ? bands : [])].some((e) => Number(e.args.effectiveAt) <= now && Number(e.args.effectiveAt) > 0 && (e.name === 'NavReviewed' || Number(e.args.effectiveAt) > lastV));
       if (due) await run('净值或区间生效', 'NavOracle', 'sync', []);
       const all = await orders();
       for (const o of all) if (o.status === 'rofr') {

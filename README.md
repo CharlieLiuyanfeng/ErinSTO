@@ -34,6 +34,8 @@ npm run seed
 npm start
 ```
 
+`npm run seed` 会用虚构公司自动走完系统初始化。要在页面上亲手走一遍,改为运行 `npm run staff`。
+
 打开 http://127.0.0.1:4600/portal/ (股东门户)和 http://127.0.0.1:4600/admin/ (管理后台)。测试账户和测试步骤见 [apps/sto-app/README.md](apps/sto-app/README.md)。
 
 `devnet` 自带的 `npm run seed` 供单独测试合约时使用,不要与 `sto-app` 的 `seed` 用在同一套合约上。

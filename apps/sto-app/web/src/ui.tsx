@@ -169,23 +169,28 @@ export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; 
     <main className="pad">{pages(cur, me, go)}</main><Toast /></>;
 }
 function Login({ side, title, done }: { side: string; title: string; done: (u: any) => void }) {
-  const [reg, setReg] = useState(false), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'login' | 'register' | 'activate'>('login'), [live, setLive] = useState(true), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const isNew = mode !== 'login';
+  // 启用前现有股东用激活码开通，启用后新投资人才能注册
+  useEffect(() => { if (side === 'portal') getJson('/status').then((s) => setLive(s.live), () => {}); }, [side]);
   // 验证码：undefined 表示还不需要，null 表示正在取图或没取到
   const [cap, setCap] = useState<{ id: string; image: string } | null | undefined>(undefined);
   const renew = async () => { setV((o: any) => ({ ...o, captcha: '' })); setCap(null); try { setCap(await getJson('/captcha')); } catch (e: any) { setErr(e.message); } };
   const go = async (e: FormEvent) => {
     e.preventDefault(); if (busy) return; setBusy(true); setErr('');
-    try { if (reg) await postJson('/register', v); await postJson('/login', { username: v.username, password: v.password, side, captchaId: cap?.id, captcha: v.captcha }); done(await getJson('/me')); } catch (e: any) { setErr(e.message); if (e.captcha || cap !== undefined) await renew(); } finally { setBusy(false); }
+    try { if (isNew) { await postJson('/' + mode, v); setMode('login'); } await postJson('/login', { username: v.username, password: v.password, side, captchaId: cap?.id, captcha: v.captcha }); done(await getJson('/me')); } catch (e: any) { setErr(e.message); if (e.captcha || cap !== undefined) await renew(); } finally { setBusy(false); }
   };
   const F = (f: FieldDef) => <Field f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />;
-  return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{reg ? '注册后填写准入申请，由合规官审核。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p><p className="mute">运行在 {CHAIN_NAME} 链上 · 本地测试环境</p>
-    {F({ name: 'username', label: '用户名' })}{F({ name: 'password', label: '登录密码', type: 'password', hint: reg ? '至少 8 位' : undefined })}
-    {reg && F({ name: 'pin', label: '交易密码', type: 'password', hint: '6 位数字，每次签名时使用' })}
-    {!reg && cap !== undefined && <div className="captcha"><label className="field"><span>图形验证码</span>
+  return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{mode === 'register' ? '注册后填写准入申请，由合规官审核。' : mode === 'activate' ? '供现有股东开通账户。激活码由公司合规官提供，只能使用一次。' : side === 'portal' ? '使用股东账户登录。' : '使用管理账户登录。'}</p><p className="mute">运行在 {CHAIN_NAME} 链上 · 本地测试环境</p>
+    {mode === 'activate' && <>{F({ name: 'code', label: '激活码', hint: '16 位，不分大小写，可以不填横线' })}{F({ name: 'idTail', label: '证件号码后四位', hint: '企业股东填统一社会信用代码的后四位' })}</>}
+    {F({ name: 'username', label: '用户名', hint: mode === 'activate' ? '自己设定，3 至 40 位字母或数字' : undefined })}{F({ name: 'password', label: '登录密码', type: 'password', hint: isNew ? '至少 8 位' : undefined })}
+    {isNew && F({ name: 'pin', label: '交易密码', type: 'password', hint: '6 位数字，每次签名时使用' })}
+    {mode === 'activate' && F({ name: 'noProxy', label: '我确认不存在未披露的代持', type: 'check' })}
+    {!isNew && cap !== undefined && <div className="captcha"><label className="field"><span>图形验证码</span>
       <input inputMode="numeric" maxLength={4} autoComplete="off" required placeholder="图中 4 位数字" value={v.captcha ?? ''} onChange={(e) => setV((o: any) => ({ ...o, captcha: e.target.value }))} /></label>
       <button type="button" onClick={renew} aria-label="换一张验证码">{cap ? <img src={cap.image} alt="图形验证码，内容为 4 位数字" width={140} height={48} /> : '点击重新获取'}</button><small>看不清时点图片换一张</small></div>}
-    {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy}>{reg ? '注册并登录' : '登录'}</button>
-    {side === 'portal' && <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={() => { setReg(!reg); setErr(''); }}>{reg ? '已有账户，去登录' : '新投资人注册'}</button></p>}</form>
+    {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy}>{mode === 'register' ? '注册并登录' : mode === 'activate' ? '开通并登录' : '登录'}</button>
+    {side === 'portal' && <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={() => { setMode(isNew ? 'login' : live ? 'register' : 'activate'); setErr(''); }}>{isNew ? '已有账户，去登录' : live ? '新投资人注册' : '用激活码开通账户'}</button></p>}</form>
     {side === 'portal' && <footer className="icp"><a href={ICP_URL} target="_blank" rel="noopener noreferrer">{ICP_NUMBER}</a></footer>}</div>;
 }
 export function Secrets() {

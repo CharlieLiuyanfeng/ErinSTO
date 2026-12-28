@@ -5,6 +5,7 @@ import { read, send, signerOf } from './chain.ts';
 import { audit, one, q } from './db.ts';
 import { open, randomHex32, saltedHash, seal } from './crypto.ts';
 import { fail } from './errors.ts';
+import { company } from './init.ts';
 import { inviteCount, portalActions, reductionNotices, respond } from './corporate.ts';
 import { cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, reserve, trades, withdrawals, ZERO32, type Person } from './views.ts';
 
@@ -98,7 +99,7 @@ export function portalRoutes(app: FastifyInstance) {
   get('/cash', async (u) => {
     const p = await member(u);
     const [pos, ledger, wds, safe, ds] = await Promise.all([position(p), cashLedger(p.investorId), withdrawals(), reserve(), q('SELECT * FROM deposits WHERE investor_ref=$1 ORDER BY id DESC', [p.id])]);
-    return { cash: pos.cash, reserve: safe, ledger, withdrawals: wds.filter((w) => w.account === p.investorId).map(({ paidBy: _, ...w }) => w),
+    return { cash: pos.cash, custodyName: (await company())?.custodyName ?? null, reserve: safe, ledger, withdrawals: wds.filter((w) => w.account === p.investorId).map(({ paidBy: _, ...w }) => w),
       deposits: ds.map((d) => ({ id: d.id, amount: d.amount, status: d.status, note: d.note, bankRef: open(d.bank_ref_enc), createdAt: d.created_at })) };
   });
 

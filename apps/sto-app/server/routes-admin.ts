@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { decodeEventLog, encodeAbiParameters, getAddress, keccak256, zeroAddress, type Hex } from 'viem';
-import { action, need, newWallet, str, ROLES, type Role, type User } from './auth.ts';
+import { action, need, newWallet, str, ROLES, type ActionOpts, type Role, type User } from './auth.ts';
 import { abiOf, has, pub, read, send, signerOf } from './chain.ts';
 import { audit, getMeta, one, q } from './db.ts';
-import { fileHash, normName, open, saltedHash, seal } from './crypto.ts';
+import { fileHash, normName, open, saltedHash, seal, sealBytes } from './crypto.ts';
+import { checkGenesis, genesisLines, requireGenesis } from './init.ts';
 import { fail } from './errors.ts';
 import { setReductionNotice } from './settings.ts';
 import { span } from '../shared/duration.ts';
@@ -27,7 +28,7 @@ async function eventOf(tx: Hex, contract: 'CaseController' | 'NavOracle', name: 
   for (const l of r.logs) try { const e = decodeEventLog({ abi: abiOf(contract), data: l.data, topics: l.topics }) as any; if (e.eventName === name) return e.args; } catch { /* 其他合约的事件，跳过 */ }
   return fail('交易成功，但没有找到对应事件', 'NO_EVENT', 500);
 }
-async function document(hash: unknown, label = '附件'): Promise<Hex> {
+export async function document(hash: unknown, label = '附件'): Promise<Hex> {
   const h = hash32(hash, label);
   if (!(await one('SELECT 1 FROM documents WHERE hash=$1', [h]))) fail(`请先上传${label}`);
   return h;
@@ -38,7 +39,7 @@ const csv = (rows: unknown[][]) => '\ufeff' + rows.map((r) => r.map((c) => { let
 
 export function adminRoutes(app: FastifyInstance) {
   const get = (url: string, fn: (u: User, req: any) => Promise<unknown>, ...roles: Role[]) => app.get('/api/admin' + url, { preHandler: need(...(roles.length ? roles : STAFF)) }, (req) => fn(req.user, req));
-  const post = (url: string, roles: Role[], fn: (u: User, b: any, p: any) => Promise<unknown>, pin = true) => action(app, '/api/admin' + url, roles, (req) => fn(req.user, req.body ?? {}, req.params), { pin });
+  const post = (url: string, roles: Role[], fn: (u: User, b: any, p: any) => Promise<unknown>, pin = true, when: ActionOpts['when'] = 'live') => action(app, '/api/admin' + url, roles, (req) => fn(req.user, req.body ?? {}, req.params), { pin, when });
 
   // ---------- 概览 ----------
   get('/overview', async (u) => {
@@ -62,9 +63,9 @@ export function adminRoutes(app: FastifyInstance) {
     const buf = Buffer.from(str(b.content, '文件内容', MAX_FILE * 2), 'base64');
     if (!buf.length || buf.length > MAX_FILE) fail('文件为空或超过 10 MB');
     const h = fileHash(buf);
-    await q('INSERT INTO documents(hash,name,mime,content,uploaded_by) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING', [h, str(b.name, '文件名', 200), str(b.mime || 'application/octet-stream', '类型', 100), buf, u.id]);
+    await q('INSERT INTO documents(hash,name,mime,content,uploaded_by,sealed) VALUES ($1,$2,$3,$4,$5,true) ON CONFLICT DO NOTHING', [h, str(b.name, '文件名', 200), str(b.mime || 'application/octet-stream', '类型', 100), sealBytes(buf), u.id]);
     return { hash: h };
-  }, false);
+  }, false, 'always');
 
   // ---------- 准入 ----------
   get('/investors', async (u) => {
@@ -91,7 +92,7 @@ export function adminRoutes(app: FastifyInstance) {
     const x = await send(await signer(u), 'IdentityRegistry', 'registerInvestor', [iid, w, BigInt(expiry), r.kyc_hash]);
     await audit(u.id, '通过准入申请', { memberNo: no });
     return { memberNo: no, tx: x.hash };
-  });
+  }, true, 'always');
   post('/investors/:id/reject', ['compliance'], async (u, b, a) => {
     const r = (await one("SELECT investor_id FROM investors WHERE id=$1 AND status='pending'", [intId(a.id)])) ?? fail('这份申请已处理', 'CLOSED', 409);
     // 曾尝试通过但上链失败的申请仍可拒绝；已登记上链的不行
@@ -99,7 +100,7 @@ export function adminRoutes(app: FastifyInstance) {
     const ok = await one("UPDATE investors SET status='rejected', reason=$2, decided_by=$3, decided_at=now() WHERE id=$1 AND status='pending' RETURNING id", [intId(a.id), str(b.reason, '拒绝原因', 300), u.id]);
     if (!ok) fail('这份申请已处理', 'CLOSED', 409);
     await audit(u.id, '拒绝准入申请', { id: a.id });
-  });
+  }, true, 'always');
   post('/investors/:id/kyc', ['compliance'], async (u, b, a) => {
     const p = await byId(a.id), kyc = (await one('SELECT kyc_hash FROM investors WHERE id=$1', [p.id]))!.kyc_hash;
     return { tx: (await send(await signer(u), 'IdentityRegistry', 'updateKyc', [p.investorId, BigInt(b.kycExpiry ? ts(b.kycExpiry, 'KYC 到期日') : 0), kyc])).hash };
@@ -129,6 +130,7 @@ export function adminRoutes(app: FastifyInstance) {
     return { market: await market(), versions: h.versions, bands: h.bands, reports: h.reports, minCutoff: await minCutoff(), auditor: await read('NavOracle', 'auditor') };
   });
   post('/nav', ['nav_submitter'], async (u, b) => {
+    await requireGenesis();
     const h = await document(b.reportHash, '审计报告');
     const cutoff = ts(b.cutoffAt, '审计截止日'), now = Number((await pub.getBlock()).timestamp);
     if (cutoff > now) fail('审计截止日不能晚于今天');
@@ -142,7 +144,7 @@ export function adminRoutes(app: FastifyInstance) {
       [str(b.period, '审计期间', 60), h, cutoff, eff, cents(b.navTotal, '净资产总额').toString(), JSON.stringify(included)]);
     await audit(u.id, '录入净值报告', { id: r!.id });
     return { id: r!.id };
-  }, false);
+  }, false, 'always');
   const navRow = async (id: unknown, status: string) => { const r = (await one('SELECT * FROM nav_reports WHERE id=$1', [intId(id)])) ?? fail('报告不存在', 'NOT_FOUND', 404); if (r.status !== status) fail('当前状态不能执行这一步', 'CLOSED', 409); return r; };
   const report = (r: any) => ({ reportHash: r.report_hash, cutoffAt: BigInt(r.cutoff_at), effectiveAt: BigInt(r.effective_at), navTotal: BigInt(r.nav_total), includedAdjustments: r.included });
   post('/nav/:id/sign', ['auditor'], async (u, _b, a) => {
@@ -151,21 +153,21 @@ export function adminRoutes(app: FastifyInstance) {
     const sig = await acct.sign({ hash: await read<Hex>('NavOracle', 'reportDigest', [report(r)]) });
     await q("UPDATE nav_reports SET auditor_sig=$2, signed_by=$3, status='signed' WHERE id=$1 AND status='draft'", [r.id, sig, u.id]);
     await audit(u.id, '签署净值报告', { id: r.id });
-  });
+  }, true, 'always');
   post('/nav/:id/submit', ['nav_submitter'], async (u, _b, a) => {
     const r = await navRow(a.id, 'signed');
     if (Number(r.cutoff_at) < await minCutoff()) fail('审计截止日早于上一份已通过报告的截止时间，请作废后重新录入', 'CUTOFF_TOO_EARLY', 409);
     const x = await send(await signer(u), 'NavOracle', 'submitNav', [report(r), r.auditor_sig]);
     await q('UPDATE nav_reports SET submitted_by=$2 WHERE id=$1', [r.id, u.id]);
     return { tx: x.hash };
-  });
-  post('/nav/:id/drop', ['nav_submitter'], async (u, _b, a) => { if (!(await one("UPDATE nav_reports SET status='dropped' WHERE id=$1 AND status IN ('draft','signed') RETURNING id", [intId(a.id)]))) fail('已提交上链，不能撤回', 'CLOSED', 409); await audit(u.id, '作废净值草稿', { id: a.id }); });
+  }, true, 'always');
+  post('/nav/:id/drop', ['nav_submitter'], async (u, _b, a) => { if (!(await one("UPDATE nav_reports SET status='dropped' WHERE id=$1 AND status IN ('draft','signed') RETURNING id", [intId(a.id)]))) fail('已提交上链，不能撤回', 'CLOSED', 409); await audit(u.id, '作废净值草稿', { id: a.id }); }, true, 'always');
   post('/nav/:id/review', ['nav_reviewer'], async (u, b, a) => {
     const r = await navRow(a.id, b.approve === true ? 'submitted' : (await one('SELECT status FROM nav_reports WHERE id=$1', [intId(a.id)]))?.status === 'approved' ? 'approved' : 'submitted');
     // 复核人独立录入净资产总额，与提交值一致才放行
     if (b.approve === true && cents(b.navTotal, '净资产总额') !== BigInt(r.nav_total)) fail('你录入的净资产总额与提交值不一致，请核对审计报告', 'MISMATCH', 409);
     return { tx: (await send(await signer(u), 'NavOracle', 'reviewNav', [BigInt(r.nav_id), b.approve === true])).hash };
-  });
+  }, true, 'always');
 
   // ---------- 挂单与成交 ----------
   get('/orders', async () => {
@@ -352,9 +354,10 @@ export function adminRoutes(app: FastifyInstance) {
   get('/proposals', async (u) => {
     const info = await safeInfo(), rows = await q('SELECT p.*, u.display_name AS by FROM gov_proposals p LEFT JOIN users u ON u.id=p.created_by ORDER BY p.id DESC');
     const sigs = await q('SELECT s.proposal_id, s.nonce, s.user_id, u.display_name AS name FROM gov_signatures s JOIN users u ON u.id=s.user_id');
+    const lines = await genesisLines(); // 逐人明细含姓名，不写进提案记录，读取时再从加密的名册生成
     return { threshold: info.threshold, owners: info.owners.length, items: rows.map((p) => {
       const cur = sigs.filter((s) => s.proposal_id === p.id && (p.status === 'executed' || s.nonce === info.nonce.toString()));
-      return { id: p.id, kind: p.kind, title: p.title, detail: p.detail, status: p.status, error: p.error, tx: p.tx_hash, by: p.by, createdAt: p.created_at, evidenceHash: p.evidence_hash,
+      return { id: p.id, kind: p.kind, title: p.title, detail: p.kind === 'genesis' && lines.length ? { ...p.detail, lines } : p.detail, status: p.status, error: p.error, tx: p.tx_hash, by: p.by, createdAt: p.created_at, evidenceHash: p.evidence_hash,
         signed: [...new Set(cur.map((s) => s.name))], mine: cur.some((s) => s.user_id === u.id), stale: p.status === 'open' && !cur.length && sigs.some((s) => s.proposal_id === p.id) };
     }) };
   });
@@ -364,8 +367,8 @@ export function adminRoutes(app: FastifyInstance) {
     const p = await build(b, needEv);
     return { id: await propose(u.id, { evidence: ev, ...p }) };
   });
-  post('/proposals/:id/sign', ['director'], async (u, _b, a) => { await checkProposal(intId(a.id)); return govSign(intId(a.id), u.id); });
-  post('/proposals/:id/cancel', ['director', 'compliance', 'treasurer'], async (u, _b, a) => { await syncEvents(); if (!(await one("UPDATE gov_proposals SET status='cancelled', closed_at=now() WHERE id=$1 AND status='open' AND created_by=$2 RETURNING id", [intId(a.id), u.id]))) fail('只有发起人可以撤回未执行的提案', 'FORBIDDEN', 403); await releaseAction(intId(a.id)); });
+  post('/proposals/:id/sign', ['director'], async (u, _b, a) => { await checkProposal(intId(a.id)); await checkGenesis(intId(a.id)); return govSign(intId(a.id), u.id); }, true, 'always');
+  post('/proposals/:id/cancel', ['director', 'compliance', 'treasurer'], async (u, _b, a) => { await syncEvents(); if (!(await one("UPDATE gov_proposals SET status='cancelled', closed_at=now() WHERE id=$1 AND status='open' AND created_by=$2 RETURNING id", [intId(a.id), u.id]))) fail('只有发起人可以撤回未执行的提案', 'FORBIDDEN', 403); await releaseAction(intId(a.id)); }, true, 'always');
 
   type Built = Omit<Parameters<typeof propose>[1], 'evidence'>;
   /** 提案只能从这张清单里选，不接受任意目标和调用数据 */

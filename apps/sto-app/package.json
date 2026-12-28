@@ -10,10 +10,12 @@
     "abi": "node scripts/build-abi.ts",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "staff": "node scripts/staff.ts",
     "seed": "node scripts/seed.ts",
     "start": "node server/main.ts",
     "reset": "node scripts/reset.ts",
     "test:login": "node test/login.ts",
+    "test:init": "node test/init.ts",
     "e2e": "node test/e2e.ts"
   },
   "dependencies": {
@@ -24,6 +26,7 @@
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "read-excel-file": "^9.3.32",
     "viem": "^2.58.15"
   },
   "devDependencies": {

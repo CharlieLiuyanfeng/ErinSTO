@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type {} from '@fastify/cookie';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import type { Hex } from 'viem';
-import { audit, one, q, tx } from './db.ts';
+import { audit, getMeta, one, q, tx, type Q } from './db.ts';
+import { isLive, needLive, needSetup } from './launch.ts';
 import { checkSecret, hashSecret, seal, sha, token } from './crypto.ts';
 import { config } from './config.ts';
 import { issueCaptcha, takeCaptcha } from './captcha.ts';
@@ -18,13 +19,16 @@ const MAX_FAIL = 5, LOCK_MIN = 15;
 /** 股东登录连续错误这么多次后，须填图形验证码；隔一天没有再错就重新计 */
 const CAPTCHA_AFTER = 2;
 
-export async function createUser(u: { username: string; password: string; pin: string; role: Role; displayName: string; privateKey?: Hex; walletActive?: boolean }): Promise<number> {
+export interface NewUser { username: string; password: string; pin: string; role: Role; displayName: string; privateKey?: Hex; walletActive?: boolean }
+/** also 与建账户在同一个事务里执行，失败时一起撤销 */
+export async function createUser(u: NewUser, also?: (t: Q, id: number) => Promise<void>): Promise<number> {
   const pw = await hashSecret(u.password), pin = await hashSecret(u.pin);
   return tx(async (t) => {
     const [r] = await t.query('INSERT INTO users(username,pw_hash,pin_hash,role,display_name) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (username) DO NOTHING RETURNING id',
       [u.username, pw, pin, u.role, u.displayName]);
     if (!r) fail('用户名已被使用', 'USERNAME_TAKEN', 409);
     if (u.privateKey) await t.query('INSERT INTO wallets(address,user_id,key_enc,active) VALUES ($1,$2,$3,$4)', [privateKeyToAccount(u.privateKey).address, r.id, seal(u.privateKey), u.walletActive ?? true]);
+    await also?.(t, r.id);
     return r.id;
   });
 }
@@ -54,11 +58,12 @@ export const str = (v: unknown, label: string, max = 200): string => {
   if (s.length > max) fail(`${label}过长`);
   return s;
 };
-const checkPassword = (p: string) => { if (p.length < 8) fail('登录密码至少 8 位'); return p; };
-const checkPin = (p: string) => { if (!/^\d{6}$/.test(p)) fail('交易密码须为 6 位数字'); return p; };
+export const checkPassword = (p: string) => { if (p.length < 8) fail('登录密码至少 8 位'); return p; };
+export const checkPin = (p: string) => { if (!/^\d{6}$/.test(p)) fail('交易密码须为 6 位数字'); return p; };
+export const checkUsername = (n: string) => { if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(n)) fail('用户名须为 3 至 40 位字母、数字或 _ . -'); return n; };
 
 const failLogin = (m: string, code: string, status: number, captcha: boolean): never => { const e = new AppError(m, code, status); e.captcha = captcha; throw e; };
-const forgetFailures = (username: string) => q('DELETE FROM login_failures WHERE name_hash=$1', [sha(username)]);
+export const forgetFailures = (username: string) => q('DELETE FROM login_failures WHERE name_hash=$1', [sha(username)]);
 /** 先记一次失败再校验密码，避免并发请求绕过；登录成功后清零。返回含本次在内的次数 */
 async function countLogin(username: string): Promise<number> {
   await q("DELETE FROM login_failures WHERE updated_at < now() - interval '1 day'");
@@ -99,8 +104,8 @@ export function authRoutes(app: FastifyInstance) {
   });
   app.post('/api/register', async (req) => {
     const b = req.body as any;
-    const username = str(b?.username, '用户名', 40);
-    if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username)) fail('用户名须为 3 至 40 位字母、数字或 _ . -');
+    if (!(await isLive())) fail('系统还在初始化，暂不接受注册。现有股东请用激活码开通账户', 'NOT_LIVE', 409);
+    const username = checkUsername(str(b?.username, '用户名', 40));
     const id = await createUser({ username, password: checkPassword(str(b.password, '登录密码')), pin: checkPin(str(b.pin, '交易密码')), role: 'shareholder', displayName: username });
     await forgetFailures(username); // 注册前有人试过这个用户名的，不影响新账户
     await audit(id, '注册账户');
@@ -112,7 +117,8 @@ export function authRoutes(app: FastifyInstance) {
     reply.clearCookie(COOKIE, { path: '/' });
     return { ok: true };
   });
-  app.get('/api/me', { preHandler: need() }, async (req) => ({ username: req.user.username, role: req.user.role, displayName: req.user.display_name }));
+  app.get('/api/status', async () => ({ live: await isLive() }));
+  app.get('/api/me', { preHandler: need() }, async (req) => ({ username: req.user.username, role: req.user.role, displayName: req.user.display_name, live: await isLive(), setup: req.user.role !== 'shareholder' && Boolean(await getMeta('company')) }));
   app.post('/api/me/secrets', { preHandler: need() }, async (req) => {
     const b = req.body as any;
     await verify(req.user.id, str(b?.current, '当前登录密码'), 'pw_hash', '当前登录密码');
@@ -135,9 +141,17 @@ export const need = (...roles: Role[]) => async (req: FastifyRequest, _r: Fastif
 };
 
 type Handler = (req: FastifyRequest<{ Params: any; Body: any; Querystring: any }>) => Promise<unknown>;
+export interface ActionOpts {
+  pin?: boolean;
+  /** 默认只在系统启用后可用。always：启用前后都可用；setup：只在启用前可用 */
+  when?: 'live' | 'always' | 'setup';
+  /** 结果含一次性机密，不写入幂等记录。重复请求只返回这个替代结果 */
+  onceOnly?: object;
+}
 /** 会改变状态的请求：须带幂等键；签名类操作还须输入交易密码 */
-export function action(app: FastifyInstance, url: string, roles: Role[], fn: Handler, opts: { pin?: boolean } = {}) {
+export function action(app: FastifyInstance, url: string, roles: Role[], fn: Handler, opts: ActionOpts = {}) {
   app.post(url, { preHandler: need(...roles) }, async (req: any, reply) => {
+    if (opts.when === 'setup') await needSetup(); else if (opts.when !== 'always') await needLive();
     const key = req.headers['idempotency-key'];
     if (typeof key !== 'string' || key.length < 8 || key.length > 80) fail('缺少幂等键', 'IDEMPOTENCY_REQUIRED');
     const id = sha(url + '|' + req.url + '|' + key);
@@ -157,7 +171,7 @@ export function action(app: FastifyInstance, url: string, roles: Role[], fn: Han
     }
     try {
       const out = JSON.stringify((await fn(req)) ?? { ok: true }, big);
-      await q('UPDATE idempotency SET status=200, body=$3 WHERE user_id=$1 AND key=$2', [req.user.id, id, out]);
+      await q('UPDATE idempotency SET status=200, body=$3 WHERE user_id=$1 AND key=$2', [req.user.id, id, opts.onceOnly ? JSON.stringify(opts.onceOnly) : out]);
       return reply.type('application/json').send(out);
     } catch (e) {
       // 交易已发出但没等到结果：保留幂等键，防止重试造成重复交易

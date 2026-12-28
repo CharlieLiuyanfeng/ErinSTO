@@ -27,7 +27,7 @@ const refused = async (p: Promise<unknown>, code: string | RegExp) => {
 };
 
 const plainPrice = (c: string) => `${BigInt(c) / 100n}.${String(BigInt(c) % 100n).padStart(2, '0')}`;
-await boot(); console.log('写入虚构数据'); await seed((m: string) => console.log('  ' + m));
+await boot(); console.log('写入虚构数据'); await seed((m: string) => console.log('  ' + m), { supply: 1_000_000, price: '10.00' });
 const app = await buildApp();
 const stop = startKeeper(JSON.parse(fs.readFileSync(config.keysFile, 'utf8')).service, 1, (m) => { if (process.env.VERBOSE) console.log('    ' + m); });
 const as = (n: string) => new Client(app, n).login();
