@@ -21,6 +21,8 @@ contract Handler is Base {
     bool public frozenTraded;
     bool public frozeWithoutReview;
     bool public cashLeak;
+    bool public unsignedIssue; // 没有认购人本人签名却扣款成功
+    mapping(address wallet => uint256) private _keys;
     mapping(uint256 orderId => bool) public wasOut;
     mapping(bytes32 action => uint256) public hits;
 
@@ -422,6 +424,7 @@ contract Handler is Base {
 
     function _freshWallet() private returns (address fresh) {
         fresh = vm.addr(500_000 + ++_walletSeq);
+        _keys[fresh] = 500_000 + _walletSeq;
         _wallets.push(fresh);
     }
 
@@ -497,8 +500,32 @@ contract Handler is Base {
         uint256[] memory n = new uint256[](2);
         (to[0], to[1]) = (_anyWallet(a), _anyWallet(a >> 64));
         (n[0], n[1]) = (bound(amount, 1, 200), bound(a, 1, 200));
-        bytes memory data = abi.encodeCall(corporate.issueForCash, (to, n, price, why));
-        _run("issue", p.governance, address(corporate), data, false);
+        bytes[] memory sigs = new bytes[](2);
+        // 八分之一概率用另一人的签名冒充第二名认购人
+        bool forged = a % 8 == 0 && to[0] != to[1];
+        sigs[0] = _signSubscription(to[0], to[0], n[0], price, why);
+        sigs[1] = _signSubscription(forged ? to[0] : to[1], to[1], n[1], price, why);
+        bytes memory data = abi.encodeCall(corporate.issueForCash, (to, n, price, why, sigs));
+        (bool ok,) = _run("issue", p.governance, address(corporate), data, false);
+        if (ok && forged) unsignedIssue = true;
+    }
+
+    function _signSubscription(address signer, address wallet, uint256 amount, uint256 price, bytes32 why)
+        private
+        returns (bytes memory)
+    {
+        (uint8 v, bytes32 r, bytes32 s) =
+            vm.sign(_keyOf(signer), corporate.subscriptionDigest(wallet, amount, price, why));
+        return abi.encodePacked(r, s, v);
+    }
+
+    function _keyOf(address wallet) private returns (uint256 key) {
+        key = _keys[wallet];
+        for (uint256 i = 1; key == 0; ++i) {
+            if (w(i) == wallet) key = 100_000 + i;
+            else if (w2(i) == wallet) key = 200_000 + i;
+        }
+        _keys[wallet] = key;
     }
 
     function _buyback(uint256 i, uint256 amount, uint256 price, bytes32 why) private {
@@ -635,6 +662,7 @@ contract InvariantsTest is Test {
         }
         assertEq(sum, d.voucher.totalVouchers());
         assertFalse(h.cashLeak());
+        assertFalse(h.unsignedIssue());
     }
 
     /// @dev 买单剩余部分,或响应买单后仍在通知期的卖单,都锁着买方资金
@@ -678,7 +706,8 @@ contract InvariantsTest is Test {
     }
 
     function afterInvariant() public {
-        string[21] memory names = [
+        string[22] memory names = [
+            "issue",
             "create",
             "fill",
             "capRejected",

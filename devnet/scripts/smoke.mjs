@@ -173,17 +173,20 @@ equal(await token.isInvestorFrozen(seller.id), false);
 ok("换钱包和解冻须合规发起、多签执行;冻结须合规提交、审计方复核,复核后才生效并撤销挂单");
 
 // ---- 回购、增资、拆股
-const consent = await new Wallet(p3.key).signTypedData(
+const sign = async (key, type, message) => new Wallet(key).signTypedData(
   { name: "STO CorporateActions", version: "1", chainId: (await provider.getNetwork()).chainId, verifyingContract: corporate.target },
-  { Buyback: [{ name: "wallet", type: "address" }, { name: "amount", type: "uint256" }, { name: "price", type: "uint256" }, { name: "resolutionHash", type: "bytes32" }] },
-  { wallet: p3.wallet, amount: 1_000n, price: 800n, resolutionHash: WHY });
+  { [type]: [{ name: "wallet", type: "address" }, { name: "amount", type: "uint256" }, { name: "price", type: "uint256" }, { name: "resolutionHash", type: "bytes32" }] },
+  { ...message, resolutionHash: WHY });
+const consent = await sign(p3.key, "Buyback", { wallet: p3.wallet, amount: 1_000n, price: 800n });
 await refused("InvalidConsent", safeAddress, corporate, "buyback", p3.wallet, 1_001n, 800n, WHY, consent);
 await a.govern(corporate, "buyback", p3.wallet, 1_000n, 800n, WHY, consent);
-await a.govern(corporate, "issueForCash", [p1.wallet], [2_000n], 800n, WHY);
+const subscription = await sign(p1.key, "Subscription", { wallet: p1.wallet, amount: 2_000n, price: 800n });
+await refused("InvalidConsent", safeAddress, corporate, "issueForCash", [p1.wallet], [2_001n], 800n, WHY, [subscription]);
+await a.govern(corporate, "issueForCash", [p1.wallet], [2_000n], 800n, WHY, [subscription]);
 equal(await token.totalSupply(), 1_001_000n);
 await a.govern(corporate, "split", 2, WHY);
 equal(await token.totalSupply(), 2_002_000n);
-ok("回购须股东签名,回购即注销;增资收款与发股同时完成;1 拆 2");
+ok("回购和增资都须股东签名,回购即注销;增资收款与发股同时完成;1 拆 2");
 
 // ---- 总账与各节点一致
 const wallets = [...people.map((p) => p.wallet), replacement];

@@ -314,6 +314,55 @@ contract CaseControllerTest is Market {
     }
 
     /// 限制资格与冻结效果相同,走同一流程;恢复正常不需要复核
+    /// 缩短 KYC 有效期会挡住买入和优先认购,合规官不能单独做
+    function test_shorteningKycNeedsReview() public {
+        uint64 soon = uint64(block.timestamp + 1 days);
+        vm.startPrank(p.compliance);
+        vm.expectRevert(abi.encodeWithSelector(IIdentityRegistry.KycExpiryShortened.selector, id(1), 0, soon));
+        registry.updateKyc(id(1), soon, WHY); // 原来不过期
+        _expectUnauthorized(p.compliance);
+        registry.shortenKyc(id(1), soon, WHY);
+        vm.expectRevert(ICaseController.InvalidCase.selector);
+        cases.proposeShortenKyc(id(1), 0, WHY, WHY); // 没有缩短
+        vm.expectRevert(ICaseController.InvalidCase.selector);
+        cases.proposeShortenKyc(id(1), soon, 0, WHY);
+        vm.expectRevert(ICaseController.EvidenceRequired.selector);
+        cases.proposeShortenKyc(id(1), soon, WHY, 0);
+        bytes32 caseId = cases.proposeShortenKyc(id(1), soon, WHY, WHY);
+        _expectUnauthorized(p.compliance);
+        cases.approveReview(caseId);
+        vm.stopPrank();
+        assertEq(registry.getInvestor(id(1)).kycExpiry, 0); // 复核前不变
+        vm.expectRevert(abi.encodeWithSelector(ICaseController.WrongApprover.selector, caseId));
+        _execute(caseId);
+        _review(caseId);
+        assertEq(registry.getInvestor(id(1)).kycExpiry, soon);
+        assertTrue(registry.canReceive(w(1)));
+
+        vm.startPrank(p.compliance);
+        vm.expectRevert(abi.encodeWithSelector(IIdentityRegistry.KycExpiryShortened.selector, id(1), soon, soon - 1));
+        registry.updateKyc(id(1), soon - 1, WHY);
+        registry.updateKyc(id(1), soon, NAME); // 只换档案哈希
+        registry.updateKyc(id(1), soon + 1, WHY);
+        skip(2 days);
+        assertFalse(registry.canReceive(w(1)));
+        registry.updateKyc(id(1), uint64(block.timestamp + 1), WHY); // 已过期的续期
+        registry.updateKyc(id(1), 0, WHY);
+        vm.stopPrank();
+        assertTrue(registry.canReceive(w(1)));
+    }
+
+    function test_shortenKycRecheckedAtReview() public {
+        uint64 t = uint64(block.timestamp);
+        _shortenKyc(1, t + 20 days);
+        vm.prank(p.compliance);
+        bytes32 caseId = cases.proposeShortenKyc(id(1), t + 10 days, WHY, WHY);
+        _shortenKyc(1, t + 5 days); // 另一份先获批准,原提交不再是缩短
+        vm.expectRevert(ICaseController.InvalidCase.selector);
+        _review(caseId);
+        assertEq(registry.getInvestor(id(1)).kycExpiry, t + 5 days);
+    }
+
     function test_restrictStatusNeedsReview() public {
         vm.startPrank(p.compliance);
         vm.expectRevert(ICaseController.InvalidCase.selector);
@@ -364,11 +413,13 @@ contract CorporateActionsTest is Market {
     function _issue(uint256 firstId, uint256 n, uint256 each, uint256 price) internal {
         address[] memory wallets = new address[](n);
         uint256[] memory amounts = new uint256[](n);
+        bytes[] memory sigs = new bytes[](n);
         for (uint256 i; i < n; ++i) {
             (wallets[i], amounts[i]) = (w(firstId + i), each);
+            sigs[i] = _subscription(firstId + i, each, price, WHY);
         }
         vm.prank(p.governance);
-        corporate.issueForCash(wallets, amounts, price, WHY);
+        corporate.issueForCash(wallets, amounts, price, WHY, sigs);
     }
 
     function _consent(uint256 i, uint256 amount, uint256 price) internal view returns (bytes memory) {
@@ -395,6 +446,62 @@ contract CorporateActionsTest is Market {
         assertEq(_nav().maxPrice, 1079);
     }
 
+    function _issueOne(address wallet, uint256 amount, uint256 price, bytes32 why, bytes[] memory sigs) internal {
+        address[] memory wallets = new address[](1);
+        uint256[] memory amounts = new uint256[](1);
+        (wallets[0], amounts[0]) = (wallet, amount);
+        vm.prank(p.governance);
+        corporate.issueForCash(wallets, amounts, price, why, sigs);
+    }
+
+    /// 没有认购人本人对股数、价格和决议的签名,治理不能扣款
+    function test_issueNeedsEachSubscribersSignature() public {
+        uint256 cash = voucher.availableOf(id(1));
+        bytes[] memory sigs = new bytes[](1);
+        vm.expectRevert(ICorporateActions.InvalidConsent.selector);
+        _issueOne(w(1), 1, cash, WHY, sigs);
+        sigs[0] = _subscription(2, 100, PAR, WHY); // 别人的签名
+        vm.expectRevert(ICorporateActions.InvalidConsent.selector);
+        _issueOne(w(1), 100, PAR, WHY, sigs);
+        sigs[0] = _consent(1, 100, PAR); // 回购同意书不能当作认购
+        vm.expectRevert(ICorporateActions.InvalidConsent.selector);
+        _issueOne(w(1), 100, PAR, WHY, sigs);
+
+        sigs[0] = _subscription(1, 100, PAR, WHY);
+        vm.expectRevert(ICorporateActions.InvalidConsent.selector);
+        _issueOne(w(1), 101, PAR, WHY, sigs);
+        vm.expectRevert(ICorporateActions.InvalidConsent.selector);
+        _issueOne(w(1), 100, PAR + 1, WHY, sigs);
+        vm.expectRevert(ICorporateActions.InvalidConsent.selector);
+        _issueOne(w(1), 100, PAR, NAME, sigs);
+        assertEq(voucher.availableOf(id(1)), cash);
+
+        _issueOne(w(1), 100, PAR, WHY, sigs);
+        assertEq(voucher.availableOf(id(1)), cash - 100 * PAR);
+        bytes32 digest = corporate.subscriptionDigest(w(1), 100, PAR, WHY);
+        vm.expectRevert(abi.encodeWithSelector(ICorporateActions.ConsentAlreadyUsed.selector, digest));
+        _issueOne(w(1), 100, PAR, WHY, sigs);
+    }
+
+    function test_issueLengthsMustMatch() public {
+        vm.expectRevert(ICorporateActions.LengthMismatch.selector);
+        _issueOne(w(1), 1, PAR, WHY, new bytes[](0));
+        vm.expectRevert(ICorporateActions.LengthMismatch.selector);
+        _issueOne(w(1), 1, PAR, WHY, new bytes[](2));
+    }
+
+    function testFuzz_issueSignatureBindsTerms(uint256 amount, uint256 price, uint256 signed) public {
+        amount = bound(amount, 1, 1_000);
+        price = bound(price, 1, 10_000);
+        signed = bound(signed, 1, 1_000);
+        bytes[] memory sigs = new bytes[](1);
+        sigs[0] = _subscription(1, signed, price, WHY);
+        uint256 cash = voucher.availableOf(id(1));
+        if (signed != amount) vm.expectRevert(ICorporateActions.InvalidConsent.selector);
+        _issueOne(w(1), amount, price, WHY, sigs);
+        assertEq(voucher.availableOf(id(1)), signed == amount ? cash - amount * price : cash);
+    }
+
     function test_TC_G03_batchCap() public {
         _open(48);
         for (uint256 i = 60; i < 63; ++i) {
@@ -402,12 +509,14 @@ contract CorporateActionsTest is Market {
         }
         address[] memory wallets = new address[](3);
         uint256[] memory amounts = new uint256[](3);
+        bytes[] memory sigs = new bytes[](3);
         for (uint256 i; i < 3; ++i) {
             (wallets[i], amounts[i]) = (w(60 + i), 1);
+            sigs[i] = _subscription(60 + i, 1, PAR, WHY);
         }
         _expectReject(IShareToken.TransferCode.HolderCapExceeded, address(0), address(0), 0);
         vm.prank(p.governance);
-        corporate.issueForCash(wallets, amounts, PAR, WHY);
+        corporate.issueForCash(wallets, amounts, PAR, WHY, sigs);
         _issue(60, 2, 1, PAR);
         assertEq(token.holderCount(), 50);
     }

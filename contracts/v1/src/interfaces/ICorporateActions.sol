@@ -9,6 +9,7 @@ interface ICorporateActions {
     event CapitalReduced(bytes32 indexed resolutionHash, uint256 shares, uint256 paidOut);
     event StockSplit(bytes32 indexed resolutionHash, uint256 factor);
 
+    error LengthMismatch();
     error InvalidSupply();
     error WouldZeroHolder(address wallet);
     error InvalidConsent();
@@ -18,8 +19,14 @@ interface ICorporateActions {
     error ZeroValue();
 
     /// @notice 认购款须已在各认购人的结算账户内;发行与收款同一笔完成
-    function issueForCash(address[] calldata wallets, uint256[] calldata amounts, uint256 price, bytes32 resolutionHash)
-        external;
+    /// @param subscriberConsents 与 wallets 逐一对应,各认购人对(股数、价格、决议)的 EIP-712 签名。没有本人签名不能扣款
+    function issueForCash(
+        address[] calldata wallets,
+        uint256[] calldata amounts,
+        uint256 price,
+        bytes32 resolutionHash,
+        bytes[] calldata subscriberConsents
+    ) external;
     /// @notice 付款与注销同一笔完成,公司不持有库存股。NAV 有效时受区间约束,过期时按决议价
     /// @param sellerConsent 卖方对(股数、价格、决议)的 EIP-712 签名
     function buyback(
@@ -38,6 +45,11 @@ interface ICorporateActions {
     ) external;
     /// @notice 执行时自动撤销所有挂单(减资同样)
     function split(uint256 factor, bytes32 resolutionHash) external;
+    /// @notice 增资时认购人需要签名的 EIP-712 摘要
+    function subscriptionDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionHash)
+        external
+        view
+        returns (bytes32);
     /// @notice 回购时卖方需要签名的 EIP-712 摘要
     function buybackDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionHash)
         external

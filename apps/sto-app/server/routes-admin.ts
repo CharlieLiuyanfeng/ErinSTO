@@ -104,7 +104,13 @@ export function adminRoutes(app: FastifyInstance) {
   }, true, 'always');
   post('/investors/:id/kyc', ['compliance'], async (u, b, a) => {
     const p = await byId(a.id), kyc = (await one('SELECT kyc_hash FROM investors WHERE id=$1', [p.id]))!.kyc_hash;
-    return { tx: (await send(await signer(u), 'IdentityRegistry', 'updateKyc', [p.investorId, BigInt(b.kycExpiry ? ts(b.kycExpiry, 'KYC 到期日') : 0), kyc])).hash };
+    const expiry = b.kycExpiry ? ts(b.kycExpiry, 'KYC 到期日') : 0;
+    // 提前到期日会使股东不能买入和优先认购，与限制资格一样须审计机构复核
+    if (await read<boolean>('IdentityRegistry', 'shortensKyc', [p.investorId, BigInt(expiry)])) {
+      if (!b.evidenceHash) fail('这会提前 KYC 到期日，须上传依据文件并由审计机构复核');
+      return submitForReview(u, 'proposeShortenKyc', [p.investorId, BigInt(expiry), kyc, await document(b.evidenceHash, '依据文件')], `${p.memberNo} KYC 到期日提前`);
+    }
+    return { tx: (await send(await signer(u), 'IdentityRegistry', 'updateKyc', [p.investorId, BigInt(expiry), kyc])).hash };
   });
   post('/investors/:id/status', ['compliance'], async (u, b, a) => {
     const p = await byId(a.id), s = Number(b.status);
@@ -306,7 +312,7 @@ export function adminRoutes(app: FastifyInstance) {
   post('/capital/:id/submit', ['director'], async (u, _b, a) => ({ proposalId: await submitAction(u.id, intId(a.id)) }));
 
   // ---------- 案件：冻结、换钱包、特殊划转、质押 ----------
-  const KIND = ['绑定新钱包', '更换钱包', '特殊划转', '解冻', '质押登记', '解除质押', '冻结', '限制资格'], REVIEWED = [6, 7], CST = ['none', 'proposed', 'executed', 'rejected', 'expired'];
+  const KIND = ['绑定新钱包', '更换钱包', '特殊划转', '解冻', '质押登记', '解除质押', '冻结', '限制资格', '提前 KYC 到期日'], REVIEWED = [6, 7, 8], CST = ['none', 'proposed', 'executed', 'rejected', 'expired'];
   const CHAIN_STATUS = ['', '恢复正常', '暂停资格', '转为遗产账户', '移出白名单'];
   /** 须审计机构复核的案件。股东、范围和数量都从链上内容解出，不用提交时另存的摘要 */
   async function reviews() {
@@ -317,12 +323,13 @@ export function adminRoutes(app: FastifyInstance) {
       const id = e.args.caseId as Hex, c = await read('CaseController', 'getCase', [id]), end = ends.find((x) => x.args.caseId === id), by = who.get(String(end?.args.executor ?? end?.args.by ?? '').toLowerCase());
       let investorId: Hex, scope: string;
       if (Number(c.kind) === 6) { const [i, wallet, n] = decodeAbiParameters([{ type: 'bytes32' }, { type: 'address' }, { type: 'uint256' }], c.payload); investorId = i; scope = wallet === zeroAddress ? '冻结整个账户' : `冻结至 ${n.toLocaleString('en-US')} 枚`; }
+      else if (Number(c.kind) === 8) { const [i, t] = decodeAbiParameters([{ type: 'bytes32' }, { type: 'uint64' }, { type: 'bytes32' }], c.payload); investorId = i; scope = `KYC 到期日提前至 ${new Date(Number(t) * 1000).toISOString().slice(0, 10)}`; }
       else { const [i, s] = decodeAbiParameters([{ type: 'bytes32' }, { type: 'uint8' }], c.payload); investorId = i; scope = CHAIN_STATUS[s]; }
       return { id, ts: e.ts, name: nm.get(investorId) ?? investorId, scope, status: CST[Number(c.status)], evidenceHash: c.evidenceHash as Hex, expiresAt: Number(c.expiresAt), submittedBy: who.get(e.args.proposer.toLowerCase())?.display_name ?? '',
         closedAt: end?.ts ?? null, closedBy: by?.display_name ?? '', withdrawn: end?.name === 'CaseRejected' && by?.role === 'compliance', reason: notes.find((n) => n.detail.caseId === id)?.detail.reason ?? null };
     }))).reverse();
   }
-  async function submitForReview(u: User, fn: 'proposeFreeze' | 'proposeRestrictStatus', args: unknown[], summary: string) {
+  async function submitForReview(u: User, fn: 'proposeFreeze' | 'proposeRestrictStatus' | 'proposeShortenKyc', args: unknown[], summary: string) {
     // 旧版合约没有复核步骤，不能退回到单人冻结
     const selector = encode('CaseController', fn, args).slice(2, 10);
     if (!(await pub.getCode({ address: addr('CaseController') }))?.includes(selector)) fail('当前部署的是旧版合约，不支持双人复核，须重新部署合约后才能冻结', 'OLD_CONTRACT', 409);

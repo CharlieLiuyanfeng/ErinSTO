@@ -74,11 +74,14 @@ contract IdentityRegistry is IIdentityRegistry, AccessManagedUpgradeable, UUPSUp
     }
 
     function updateKyc(bytes32 investorId, uint64 kycExpiry, bytes32 kycHash) external restricted {
-        if (kycHash == bytes32(0)) revert ZeroValue();
-        Investor storage investor = _investor(investorId);
-        investor.kycExpiry = kycExpiry;
-        investor.kycHash = kycHash;
-        emit KycUpdated(investorId, kycExpiry, kycHash);
+        if (shortensKyc(investorId, kycExpiry)) {
+            revert KycExpiryShortened(investorId, _s().investors[investorId].kycExpiry, kycExpiry);
+        }
+        _setKyc(investorId, kycExpiry, kycHash);
+    }
+
+    function shortenKyc(bytes32 investorId, uint64 kycExpiry, bytes32 kycHash) external restricted {
+        _setKyc(investorId, kycExpiry, kycHash);
     }
 
     function setInvestorStatus(bytes32 investorId, InvestorStatus status) external restricted {
@@ -130,6 +133,12 @@ contract IdentityRegistry is IIdentityRegistry, AccessManagedUpgradeable, UUPSUp
             && (investor.kycExpiry == 0 || block.timestamp < investor.kycExpiry);
     }
 
+    function shortensKyc(bytes32 investorId, uint64 kycExpiry) public view returns (bool) {
+        uint64 current = _s().investors[investorId].kycExpiry;
+        if (kycExpiry == 0 || (current != 0 && block.timestamp >= current)) return false;
+        return current == 0 || kycExpiry < current;
+    }
+
     function canSend(address wallet) external view returns (bool) {
         InvestorStatus status = _s().investors[_s().investorOf[wallet]].status;
         return _usable(wallet) && (status == InvestorStatus.Active || status == InvestorStatus.Revoked);
@@ -152,6 +161,14 @@ contract IdentityRegistry is IIdentityRegistry, AccessManagedUpgradeable, UUPSUp
     }
 
     // ---------------------------------------------------------------- 内部
+
+    function _setKyc(bytes32 investorId, uint64 kycExpiry, bytes32 kycHash) private {
+        if (kycHash == bytes32(0)) revert ZeroValue();
+        Investor storage investor = _investor(investorId);
+        investor.kycExpiry = kycExpiry;
+        investor.kycHash = kycHash;
+        emit KycUpdated(investorId, kycExpiry, kycHash);
+    }
 
     function _usable(address wallet) private view returns (bool) {
         Storage storage $ = _s();

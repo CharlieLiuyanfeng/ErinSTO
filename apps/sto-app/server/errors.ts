@@ -94,7 +94,8 @@ export const contractErrors: Record<string, (a: any[]) => string> = {
   InvalidSupply: () => '减少的数量无效，不能把总股本减到 0',
   WouldZeroHolder: () => '有股东会因减资归零，请先另行处理',
   NotProportional: () => '减资没有按持股比例分配',
-  InvalidConsent: () => '股东的回购同意签名无效',
-  ConsentAlreadyUsed: () => '这份回购同意已经使用过',
+  InvalidConsent: () => '股东的认购或回购签名无效',
+  ConsentAlreadyUsed: () => '这份认购或回购签名已经使用过',
+  KycExpiryShortened: () => '提前 KYC 到期日须审计机构复核',
   EnforcedPause: () => '系统已暂停',
 };
