@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { keccak256 } from 'viem/utils';
 import { PortalCapital } from './capital.tsx';
 import { PriceChart } from './chart.tsx';
+import { currencyName } from '../../shared/currency.ts';
 import { Act, blocked, Facts, Figs, int, Loading, money, mount, nav6, pct, plain, PriceScale, Secrets, Shell, short, span, Table, Tag, time, toCents, useData } from './ui.tsx';
 
 const ORDER: Record<string, [string, string]> = { rofr: ['优先购买期', 'y'], open: ['开放中', 'k'], filled: ['已成交', ''], cancelled: ['已撤单', ''], expired: ['已到期', ''], expired_band: ['越界失效', 'r'] };
@@ -23,7 +24,7 @@ function Home({ go }: { go: (p: string) => void }) {
     {claimable !== '0' && <div className="note"><span>有 {money(claimable)} 元分红可以领取。</span><button className="b sm" onClick={() => go('dividends')}>去领取</button></div>}
     <Figs items={[['按参考净值估算', value === null ? '暂无' : money(value) + ' 元', m.price && `每枚 ${nav6(m.price.navPerToken)} 元`], ['可出售', int(p.available) + ' 枚', `挂单锁定 ${int(p.locked)}，质押 ${int(p.pledged)}，冻结 ${int(p.frozenAmount)}`], ['可用资金', money(p.cash.available) + ' 元', `锁定 ${money(p.cash.locked)} 元`], ['股东编号', person.memberNo, person.name]]} />
     <div className="two"><section><h2>允许成交的价格</h2><PriceScale m={m} /></section>
-      <section><h2>公司名册</h2><Facts items={[['总股本', int(m.supply) + ' 枚'], ['持有人数', `${m.holderCount} / ${m.maxHolders}`], ['优先购买权', m.rofr.enabled ? `已开启，通知期 ${span(m.rofr.noticePeriod)}` : '已关闭'], ['结算货币', m.currency || '待定']]} /></section></div></>;
+      <section><h2>公司名册</h2><Facts items={[['总股本', int(m.supply) + ' 枚'], ['持有人数', `${m.holderCount} / ${m.maxHolders}`], ['优先购买权', m.rofr.enabled ? `已开启，通知期 ${span(m.rofr.noticePeriod)}` : '已关闭'], ['结算货币', currencyName(m.currency)]]} /></section></div></>;
 }
 
 function Nav() {
