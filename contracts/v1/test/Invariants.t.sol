@@ -246,7 +246,7 @@ contract Handler is Base {
     }
 
     function changeBand(uint256 bps) external {
-        bps = bound(bps, 700, 1300);
+        bps = bound(bps, 700, 5000);
         _run("band", p.governance, address(oracle), abi.encodeCall(oracle.scheduleBand, (uint16(bps))), false);
     }
 

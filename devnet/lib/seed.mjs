@@ -28,6 +28,6 @@ export async function seed(d, log = console.log) {
   ]);
   log(`  多签已向 ${holders.length} 人发行 ${SUPPLY} 枚,入金已由两人核对`);
   await sender.waitUntil(effectiveAt);
-  log("  首个 NAV 10.00 已生效,可成交区间 9.00 至 11.00");
+  log("  首个 NAV 10.00 已生效,可成交区间 7.00 至 13.00");
   return { shareholders: people.map((p) => ({ ...p, shares: p.shares.toString() })), companyAccount: company, navTotal: NAV_TOTAL.toString() };
 }

@@ -41,7 +41,7 @@ export const PARAMS = {
   name: process.env.SHARE_NAME?.trim() || "Demo Equity",
   symbol: process.env.SHARE_SYMBOL?.trim() || "DEMO",
   currency: "CNY",
-  bandBps: 1000,
+  bandBps: 3000, // ±30%。合约允许 1 至 5000,部署后可由治理多签修改
   noticePeriod: seconds("NOTICE_PERIOD_SECONDS", 10),
   navValidity: seconds("NAV_VALIDITY_SECONDS", 180 * 86400),
   rofrEnabled: true,

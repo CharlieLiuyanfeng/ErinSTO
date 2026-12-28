@@ -37,7 +37,7 @@ export const contractErrors: Record<string, (a: any[]) => string> = {
   AccountInDebt: () => '账户有未清欠款，暂不能使用',
   PendingNavExists: () => '已有一份净值在复核或公示中',
   InvalidAuditorSignature: () => '审计机构签名无效',
-  InvalidBand: () => '浮动比例须在 0.01% 至 30% 之间',
+  InvalidBand: () => '浮动比例超出合约允许的范围',
   CapAboveAbsolute: () => '人数上限不能超过 50',
   CapBelowCurrent: (a) => `人数上限不能低于当前持有人数 ${a[1]}`,
   AlreadyClaimed: () => '本次分红已领取',

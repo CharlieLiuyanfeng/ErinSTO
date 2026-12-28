@@ -65,9 +65,9 @@ ok("多签向 49 人发行 1,000,000 枚;入金须两人核对且姓名一致;�
 
 await sender.waitUntil(effectiveAt);
 await refused(DIRECT_DISABLED, seller.wallet, token, "transfer", p1.wallet, 1);
-await refused("PriceOutOfBand", seller.wallet, market, "createOrder", 1, 1101, "0x" + "0".repeat(64), 86_400, false);
-await refused("PriceOutOfBand", seller.wallet, market, "createOrder", 1, 899, "0x" + "0".repeat(64), 86_400, false);
-await refused(null, seller.wallet, market, "createOrder", 1, 1100, "0x" + "0".repeat(64), 86_400, false);
+await refused("PriceOutOfBand", seller.wallet, market, "createOrder", 1, 1301, "0x" + "0".repeat(64), 86_400, false);
+await refused("PriceOutOfBand", seller.wallet, market, "createOrder", 1, 699, "0x" + "0".repeat(64), 86_400, false);
+await refused(null, seller.wallet, market, "createOrder", 1, 1300, "0x" + "0".repeat(64), 86_400, false);
 
 // ---- 成交与 50 人名额
 const [open, whole] = await Promise.all([a.order(seller.key, 1_000n, PRICE), a.order(small.key, 1_000n, PRICE)]);

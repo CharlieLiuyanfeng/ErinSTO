@@ -78,7 +78,7 @@ interface INavOracle {
     function submitNav(NavReport calldata report, bytes calldata auditorSignature) external returns (uint256 navId);
     /// @dev NAV_REVIEWER,不得与提交人相同。通过后进入公示期;公示期内可再以 false 撤回
     function reviewNav(uint256 navId, bool approved) external;
-    /// @dev GOVERNANCE。范围 1 至 3000,公示期后生效
+    /// @dev GOVERNANCE。范围 1 至 5000(0.01% 至 50%),公示期后生效
     function scheduleBand(uint16 newBps) external;
     /// @dev GOVERNANCE。首版部署值:公示期 24 小时,NAV 有效期 180 天;只影响之后提交的 NAV
     function setTiming(uint64 noticePeriod, uint64 validityPeriod) external;
