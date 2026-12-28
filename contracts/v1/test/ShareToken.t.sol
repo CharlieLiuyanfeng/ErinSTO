@@ -202,7 +202,10 @@ contract ShareTokenTest is Market {
 
     function test_pause_blocksTradesNotCancel() public {
         uint256 o = _order(1, 10, PAR);
+        _expectUnauthorized(p.compliance); // 合规官只能暂停交易,挂单会顺延
         vm.prank(p.compliance);
+        token.pause();
+        vm.prank(p.governance);
         token.pause();
         _expectReject(IShareToken.TransferCode.Paused, w(1), w(2), 10);
         _fill(2, o, 10);

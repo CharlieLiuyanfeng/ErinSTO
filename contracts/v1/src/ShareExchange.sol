@@ -26,6 +26,8 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     uint256 public constant MAX_ACTIVE_SUBSCRIPTIONS = 50;
     /// @dev 响应买单的卖单在通知期结束后须在此期限内交割,超过即失效并退回双方
     uint64 public constant BID_SETTLE_WINDOW = 7 days;
+    /// @dev 暂停交易期间,挂单和通知期的计时停止;每张挂单最多顺延这么久,之后照常到期,避免资金一直锁定
+    uint64 public constant MAX_PAUSE_EXTENSION = 30 days;
 
     IIdentityRegistry public immutable registry;
     IShareToken public immutable shareToken;
@@ -33,6 +35,8 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
 
     address public settlement;
     bool public tradingPaused;
+    uint64 private _pausedAt;
+    uint64 private _pausedBefore; // 以往各次暂停的总时长
     bool private _rofrEnabled;
     uint64 private _rofrNotice;
 
@@ -42,6 +46,8 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     mapping(uint256 orderId => RofrParty[]) private _parties;
     /// @dev 下标 + 1;0 表示没有认购资格
     mapping(uint256 orderId => mapping(bytes32 investorId => uint256)) private _partyIndex;
+    /// @dev 起算挂单期限时的 _pausedBefore,与现值之差就是应顺延的时长
+    mapping(uint256 orderId => uint64) private _pausedAtStart;
     mapping(uint256 orderId => uint256) private _responses;
     mapping(uint256 orderId => uint256) private _subscribers;
     mapping(bytes32 investorId => EnumerableSet.UintSet) private _activeOrders;
@@ -121,6 +127,7 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         (o.amount, o.remaining, o.price, o.allOrNone) = (amount, amount, price, allOrNone);
         o.priceVersion = oracle.currentVersion();
         o.expiresAt = uint64(block.timestamp) + openDuration;
+        _pausedAtStart[orderId] = _pausedBefore;
         _status[orderId] = OrderStatus.Open;
         _activeOrders[buyer].add(orderId);
         emit BidCreated(orderId, msg.sender, amount, price, o.expiresAt, allOrNone);
@@ -260,7 +267,9 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     function subscribeRofr(uint256 orderId, uint256 amount) external nonReentrant whenTrading {
         OrderStatus status = orderStatus(orderId);
         Order storage o = _orders[orderId];
-        if (status != OrderStatus.Rofr || block.timestamp >= o.rofrEndsAt) revert OrderNotActive(orderId, status);
+        if (status != OrderStatus.Rofr || block.timestamp >= o.rofrEndsAt + _extension(orderId)) {
+            revert OrderNotActive(orderId, status);
+        }
         bytes32 investorId = registry.investorIdOf(msg.sender);
         uint256 index = _partyIndex[orderId][investorId];
         if (index == 0) revert NotRofrParty(orderId, msg.sender);
@@ -294,11 +303,12 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         OrderStatus status = orderStatus(orderId);
         if (status != OrderStatus.Rofr) revert OrderNotActive(orderId, status);
         Order storage o = _orders[orderId];
-        if (block.timestamp < o.rofrEndsAt) {
+        if (block.timestamp < o.rofrEndsAt + _extension(orderId)) {
             if (_responses[orderId] < _parties[orderId].length) revert RofrNotEnded(orderId);
             // 全员表态,通知期提前结束;公开成交时长不变
             o.expiresAt = uint64(block.timestamp) + (o.expiresAt - o.rofrEndsAt);
             o.rofrEndsAt = uint64(block.timestamp);
+            _pausedAtStart[orderId] = _pausedBefore; // 期限已按现在重算
         }
 
         uint256[] memory allocation = _allocation(orderId, o);
@@ -475,11 +485,13 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     }
 
     function pauseTrading() external restricted {
+        if (!tradingPaused) _pausedAt = uint64(block.timestamp);
         tradingPaused = true;
         emit TradingPaused(msg.sender);
     }
 
     function resumeTrading() external restricted {
+        if (tradingPaused) _pausedBefore += uint64(block.timestamp) - _pausedAt;
         tradingPaused = false;
         emit TradingResumed(msg.sender);
     }
@@ -492,12 +504,15 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         Order storage o = _orders[orderId];
         if (o.side == Side.Buy && orderId <= voidedBidsUpTo) return OrderStatus.Cancelled;
         if (!oracle.isPriceValidSince(o.price, o.priceVersion)) return OrderStatus.ExpiredOutOfBand;
-        if (block.timestamp >= o.expiresAt) return OrderStatus.Expired;
+        if (block.timestamp >= o.expiresAt + _extension(orderId)) return OrderStatus.Expired;
         return status;
     }
 
-    function getOrder(uint256 orderId) external view returns (Order memory) {
-        return _orders[orderId];
+    function getOrder(uint256 orderId) external view returns (Order memory o) {
+        o = _orders[orderId];
+        uint64 extension = _extension(orderId);
+        if (o.rofrEndsAt != 0) o.rofrEndsAt += extension;
+        o.expiresAt += extension;
     }
 
     function quotePayment(uint256 orderId, uint256 amount) external view returns (uint256) {
@@ -535,6 +550,14 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         oracle.requirePriceInBand(price);
     }
 
+    function _extension(uint256 orderId) private view returns (uint64 extension) {
+        OrderStatus status = _status[orderId];
+        if (status != OrderStatus.Rofr && status != OrderStatus.Open) return 0; // 已结束或不存在的不再变化
+        extension = _pausedBefore - _pausedAtStart[orderId];
+        if (tradingPaused) extension += uint64(block.timestamp) - _pausedAt;
+        if (extension > MAX_PAUSE_EXTENSION) extension = MAX_PAUSE_EXTENSION;
+    }
+
     /// @dev 登记卖单并锁定股份。调用前须先 _checkNewOrder;o 只需填买卖双方约定的内容
     function _openSale(Order memory o, bytes32 seller, uint64 openDuration) private returns (uint256 orderId) {
         orderId = ++orderCount;
@@ -544,6 +567,7 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         o.rofrEndsAt = _rofrEnabled ? uint64(block.timestamp) + _rofrNotice : 0;
         o.expiresAt = (_rofrEnabled ? o.rofrEndsAt : uint64(block.timestamp)) + openDuration;
         _orders[orderId] = o;
+        _pausedAtStart[orderId] = _pausedBefore;
         _status[orderId] = _rofrEnabled ? OrderStatus.Rofr : OrderStatus.Open;
         _activeOrders[seller].add(orderId);
         if (_rofrEnabled) _recordParties(orderId, seller);

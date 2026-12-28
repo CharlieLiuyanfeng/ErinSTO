@@ -136,7 +136,7 @@ export function adminRoutes(app: FastifyInstance) {
     const h = await navHistory();
     // 复核人独立录入净资产总额，不预先显示提交值
     if (u.role === 'nav_reviewer') for (const r of h.reports) if (r.status === 'submitted') r.nav_total = null;
-    return { market: await market(), versions: h.versions, bands: h.bands, reports: h.reports, minCutoff: await minCutoff(), auditor: await read('NavOracle', 'auditor') };
+    return { market: await market(), versions: h.versions, reports: h.reports, minCutoff: await minCutoff(), auditor: await read('NavOracle', 'auditor') };
   });
   post('/nav', ['nav_submitter'], async (u, b) => {
     await requireGenesis();
@@ -416,6 +416,7 @@ export function adminRoutes(app: FastifyInstance) {
     const yuan = (v: bigint) => `${v / 100n}.${String(v % 100n).padStart(2, '0')}`;
     switch (b.kind) {
       case 'band': { const bps = Number(b.bps), max = Number(await read('NavOracle', 'MAX_BAND_BPS')); if (!Number.isInteger(bps) || bps < 1 || bps > max) fail(`浮动比例须在 0.01% 至 ${max / 100}% 之间`); return { kind: 'band', title: `价格浮动区间改为 ±${bps / 100}%`, detail: { bps }, contract: 'NavOracle', fn: 'scheduleBand', args: [bps] }; }
+      case 'bandCancel': { if (!(await market()).scheduled.band) fail('没有等待生效的区间更改', 'CLOSED', 409); return { kind: b.kind, title: '撤销等待生效的价格浮动区间更改', detail: {}, contract: 'NavOracle', fn: 'cancelScheduled', args: [0] }; }
       case 'rofr': { const s = Number(b.noticeSeconds); if (!Number.isInteger(s) || s < 1 || s > 30 * 86400) fail('通知期须在 1 秒至 30 天之间'); return { kind: 'rofr', title: `${b.enabled === true ? '开启' : '关闭'}优先购买权，通知期 ${span(s)}`, detail: { enabled: b.enabled === true, noticeSeconds: s }, contract: 'ShareExchange', fn: 'setRofrConfig', args: [b.enabled === true, BigInt(s)] }; }
       case 'cap': { const n = qty(b.max, '人数上限'); return { kind: 'cap', title: `股东人数上限改为 ${n} 人`, detail: { max: n.toString() }, contract: 'ShareToken', fn: 'setMaxHolders', args: [n] }; }
       case 'resumeTrading': return { kind: b.kind, title: '恢复交易', detail: {}, contract: 'ShareExchange', fn: 'resumeTrading', args: [] };

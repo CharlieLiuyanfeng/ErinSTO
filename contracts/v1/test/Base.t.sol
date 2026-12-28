@@ -198,7 +198,8 @@ abstract contract Base is Test {
     function _setBand(uint16 bps) internal {
         vm.prank(p.governance);
         oracle.scheduleBand(bps);
-        skip(24 hours);
+        (, uint64 at) = oracle.scheduledBand();
+        vm.warp(at);
     }
 
     // ---- 资金

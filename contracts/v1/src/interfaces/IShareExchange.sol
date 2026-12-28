@@ -26,8 +26,8 @@ interface IShareExchange {
         uint256 remaining;
         uint256 price; // 分/枚
         uint256 priceVersion; // 创建时的 INavOracle 版本
-        uint64 rofrEndsAt; // 未启用时为 0
-        uint64 expiresAt;
+        uint64 rofrEndsAt; // 未启用时为 0。getOrder 返回时已计入暂停顺延
+        uint64 expiresAt; // 同上
         bool allOrNone;
         address settlement; // 创建时固定,之后换结算层不影响旧单
         Side side;
@@ -108,7 +108,7 @@ interface IShareExchange {
     function sellToBid(uint256 bidId, uint256 amount) external returns (uint256 saleId);
     /// @notice 挂单人撤单;通知期内已有人认购,或卖单由响应买单产生时不可撤
     function cancelOrder(uint256 orderId) external;
-    /// @dev CASE_EXECUTOR 或 CORPORATE_ACTIONS。冻结或换钱包前撤销某人的全部挂单和认购,退回锁定
+    /// @dev CASE_EXECUTOR 或 CORPORATE_ACTIONS。冻结、限制卖出或换钱包前撤销某人的全部挂单和认购,退回锁定
     function cancelAllOf(bytes32 investorId) external;
     /// @dev ORDER_CANCELLER。拆股、减资时作废全部未结束的买单,不逐笔处理,资金由 closeInvalidOrders 解冻
     function voidOpenBids() external;
@@ -127,7 +127,8 @@ interface IShareExchange {
     function setRofrConfig(bool enabled, uint64 noticePeriod) external;
     /// @dev GOVERNANCE。只影响新挂单
     function setSettlement(address newSettlement) external;
-    /// @dev COMPLIANCE 或 GOVERNANCE 可暂停;仅 GOVERNANCE 可恢复。暂停期间仍可撤单
+    /// @dev COMPLIANCE 或 GOVERNANCE 可暂停;仅 GOVERNANCE 可恢复。暂停期间仍可撤单,
+    ///      未结束挂单的通知期和有效期停止计时(每张最多顺延 30 天),优先认购不会因暂停而落空
     function pauseTrading() external;
     function resumeTrading() external;
 

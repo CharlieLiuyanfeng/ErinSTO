@@ -18,6 +18,8 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
 
     uint256 private constant BPS = 10_000;
     uint16 public constant MAX_BAND_BPS = 5_000;
+    /// @dev 放宽区间、改公示期和有效期、更换审计签名人都至少延后这么久生效。写死在合约里,治理不能缩短
+    uint64 public constant CHANGE_DELAY = 48 hours;
     bytes32 private constant REPORT_TYPEHASH = keccak256(
         "NavReport(bytes32 reportHash,uint64 cutoffAt,uint64 effectiveAt,uint256 navTotal,bytes32[] includedAdjustments)"
     );
@@ -35,9 +37,14 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
 
     IERC20 public immutable shareToken;
 
-    address public auditor;
+    address private _auditor;
+    address private _pendingAuditor; // 0 表示没有
+    uint64 private _pendingAuditorAt;
     uint64 private _noticePeriod;
     uint64 private _validityPeriod;
+    uint64 private _pendingNoticePeriod;
+    uint64 private _pendingValidityPeriod;
+    uint64 private _pendingTimingAt; // 0 表示没有
 
     uint16 private _bandBps;
     uint16 private _pendingBandBps; // 0 表示没有
@@ -47,6 +54,7 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
     uint256 public pendingNavId;
     bool private _pendingApproved;
     uint64 private _pendingEffectiveAt;
+    uint64 private _pendingExpiresAt;
     mapping(uint256 navId => NavReport) private _navs;
     mapping(uint256 navId => address) private _submitterOf;
     mapping(uint256 navId => mapping(bytes32 adjustmentId => bool)) private _included;
@@ -71,9 +79,11 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
         _checkBand(bandBps_);
         _bandBps = bandBps_;
         emit BandScheduled(0, bandBps_, uint64(block.timestamp));
-        auditor = auditor_;
+        _auditor = auditor_;
         emit AuditorChanged(address(0), auditor_);
-        _setTiming(noticePeriod_, validityPeriod_);
+        _checkTiming(noticePeriod_, validityPeriod_);
+        (_noticePeriod, _validityPeriod) = (noticePeriod_, validityPeriod_);
+        emit TimingChanged(noticePeriod_, validityPeriod_);
     }
 
     // ---------------------------------------------------------------- NAV
@@ -92,7 +102,7 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
         if (report.cutoffAt < _navs[active].cutoffAt) revert InvalidReport(); // 审计截止日不能倒退
         bytes32 digest = reportDigest(report);
         if (_digestUsed[digest]) revert ReportAlreadyUsed(digest);
-        if (!SignatureChecker.isValidSignatureNow(auditor, digest, auditorSignature)) revert InvalidAuditorSignature();
+        if (!SignatureChecker.isValidSignatureNow(_auditor, digest, auditorSignature)) revert InvalidAuditorSignature();
 
         navId = ++_navCount;
         for (uint256 i; i < report.includedAdjustments.length; ++i) {
@@ -125,6 +135,7 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
         uint64 earliest = uint64(block.timestamp) + _noticePeriod;
         // 摘要以审计机构签署的 effectiveAt 计算,实际生效时间另存,不改写报告
         _pendingEffectiveAt = report.effectiveAt > earliest ? report.effectiveAt : earliest;
+        _pendingExpiresAt = _pendingEffectiveAt + _validityPeriod; // 之后再改有效期不影响这份净值
         emit NavReviewed(navId, msg.sender, true, _pendingEffectiveAt);
     }
 
@@ -134,19 +145,41 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
         sync();
         _checkBand(newBps);
         _pendingBandBps = newBps; // 覆盖尚未生效的上一次设置
-        _pendingBandAt = uint64(block.timestamp) + _noticePeriod;
+        // 收窄按公示期;放宽至少 48 小时
+        uint64 delay = newBps > _bandBps && _noticePeriod < CHANGE_DELAY ? CHANGE_DELAY : _noticePeriod;
+        _pendingBandAt = uint64(block.timestamp) + delay;
         emit BandScheduled(_bandBps, newBps, _pendingBandAt);
     }
 
     function setAuditor(address newAuditor) external restricted {
+        sync();
         if (newAuditor == address(0)) revert ZeroValue();
-        emit AuditorChanged(auditor, newAuditor);
-        auditor = newAuditor;
+        (_pendingAuditor, _pendingAuditorAt) = (newAuditor, uint64(block.timestamp) + CHANGE_DELAY);
+        emit AuditorScheduled(_auditor, newAuditor, _pendingAuditorAt);
     }
 
     function setTiming(uint64 newNoticePeriod, uint64 newValidityPeriod) external restricted {
         sync();
-        _setTiming(newNoticePeriod, newValidityPeriod);
+        _checkTiming(newNoticePeriod, newValidityPeriod);
+        (_pendingNoticePeriod, _pendingValidityPeriod) = (newNoticePeriod, newValidityPeriod);
+        _pendingTimingAt = uint64(block.timestamp) + CHANGE_DELAY;
+        emit TimingScheduled(newNoticePeriod, newValidityPeriod, _pendingTimingAt);
+    }
+
+    /// @dev 撤销尚未生效的更改。已到时间的先生效,不能追溯撤销
+    function cancelScheduled(ScheduledChange change) external restricted {
+        sync();
+        if (change == ScheduledChange.Band) {
+            if (_pendingBandBps == 0) revert NothingScheduled(change);
+            _pendingBandBps = 0;
+        } else if (change == ScheduledChange.Timing) {
+            if (_pendingTimingAt == 0) revert NothingScheduled(change);
+            _pendingTimingAt = 0;
+        } else {
+            if (_pendingAuditor == address(0)) revert NothingScheduled(change);
+            _pendingAuditor = address(0);
+        }
+        emit ScheduledChangeCancelled(change, msg.sender);
     }
 
     // ---------------------------------------------------------------- 版本推进与调整
@@ -164,6 +197,16 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
         if (_bandDue()) {
             _bandBps = _pendingBandBps;
             _pendingBandBps = 0;
+        }
+        if (_timingDue()) {
+            (_noticePeriod, _validityPeriod) = (_pendingNoticePeriod, _pendingValidityPeriod);
+            _pendingTimingAt = 0;
+            emit TimingChanged(_noticePeriod, _validityPeriod);
+        }
+        if (_auditorDue()) {
+            emit AuditorChanged(_auditor, _pendingAuditor);
+            _auditor = _pendingAuditor;
+            _pendingAuditor = address(0);
         }
     }
 
@@ -257,7 +300,25 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
     }
 
     function timing() external view returns (uint64 noticePeriod, uint64 validityPeriod) {
-        return (_noticePeriod, _validityPeriod);
+        return _timingDue() ? (_pendingNoticePeriod, _pendingValidityPeriod) : (_noticePeriod, _validityPeriod);
+    }
+
+    function auditor() external view returns (address) {
+        return _auditorDue() ? _pendingAuditor : _auditor;
+    }
+
+    function scheduledBand() external view returns (uint16 newBps, uint64 effectiveAt) {
+        if (_pendingBandBps != 0 && !_bandDue()) return (_pendingBandBps, _pendingBandAt);
+    }
+
+    function scheduledTiming() external view returns (uint64 noticePeriod, uint64 validityPeriod, uint64 effectiveAt) {
+        if (_pendingTimingAt != 0 && !_timingDue()) {
+            return (_pendingNoticePeriod, _pendingValidityPeriod, _pendingTimingAt);
+        }
+    }
+
+    function scheduledAuditor() external view returns (address newAuditor, uint64 effectiveAt) {
+        if (_pendingAuditor != address(0) && !_auditorDue()) return (_pendingAuditor, _pendingAuditorAt);
     }
 
     function reportDigest(NavReport memory report) public view returns (bytes32) {
@@ -285,6 +346,14 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
         return _pendingBandBps != 0 && block.timestamp >= _pendingBandAt;
     }
 
+    function _timingDue() private view returns (bool) {
+        return _pendingTimingAt != 0 && block.timestamp >= _pendingTimingAt;
+    }
+
+    function _auditorDue() private view returns (bool) {
+        return _pendingAuditor != address(0) && block.timestamp >= _pendingAuditorAt;
+    }
+
     function _current() private view returns (PriceVersion memory) {
         PriceVersion[] memory due = _project();
         return due.length == 0 ? _versions[_versions.length - 1] : due[due.length - 1];
@@ -307,7 +376,7 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
                 navDue = false;
                 navId = pendingNavId;
                 at = _pendingEffectiveAt;
-                expiresAt = at + _validityPeriod;
+                expiresAt = _pendingExpiresAt;
             } else {
                 bandDue = false;
                 band = _pendingBandBps;
@@ -364,12 +433,9 @@ contract NavOracle is INavOracle, AccessManaged, EIP712 {
         if (bps == 0 || bps > MAX_BAND_BPS) revert InvalidBand(bps);
     }
 
-    function _setTiming(uint64 newNoticePeriod, uint64 newValidityPeriod) private {
+    function _checkTiming(uint64 newNoticePeriod, uint64 newValidityPeriod) private pure {
         if (newNoticePeriod > 365 days || newValidityPeriod == 0 || newValidityPeriod > 3650 days) {
             revert InvalidTiming();
         }
-        _noticePeriod = newNoticePeriod;
-        _validityPeriod = newValidityPeriod;
-        emit TimingChanged(newNoticePeriod, newValidityPeriod);
     }
 }

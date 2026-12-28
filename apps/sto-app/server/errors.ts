@@ -97,5 +97,6 @@ export const contractErrors: Record<string, (a: any[]) => string> = {
   InvalidConsent: () => '股东的认购或回购签名无效',
   ConsentAlreadyUsed: () => '这份认购或回购签名已经使用过',
   KycExpiryShortened: () => '提前 KYC 到期日须审计机构复核',
+  NothingScheduled: () => '没有等待生效的更改',
   EnforcedPause: () => '系统已暂停',
 };
