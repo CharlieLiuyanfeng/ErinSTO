@@ -54,7 +54,7 @@ npm run dev
 
 运行 `seed` 后还有 `deployments/seed.json`:虚构股东的编号、钱包、持股,以及公司资金账户编号。
 
-单位:股数没有小数,价格和金额以分计,`navPerToken` 有 6 位小数。
+单位:结算货币为人民币(`CNY`),股数没有小数,价格和金额以分计,`navPerToken` 有 6 位小数。
 
 ## 部署过程
 
