@@ -114,6 +114,17 @@ services:
     volumes: ["./secrets/app:/secrets", "./deployment:/deployment", "./:/work"]
     networks: [chain, db]
 
+  # 登记硬件钱包的临时网页,只在部署合约之前运行。没有任何密钥,也连不到节点和数据库
+  enroll:
+    <<: *logging
+    image: sto-app:production
+    profiles: [enroll]
+    command: ["node", "scripts/enroll.ts"]
+    environment: { CHAIN_ID: "${CHAIN_ID:?}", HOST: 0.0.0.0 }
+    read_only: true
+    cap_drop: [ALL]
+    networks: { web: { aliases: [app] } }
+
   proxy:
     <<: *logging
     image: ${CADDY_IMAGE:-caddy:2}

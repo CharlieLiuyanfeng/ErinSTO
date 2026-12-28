@@ -8,6 +8,10 @@ import { createUser, type Role } from '../server/auth.ts';
 import { isLive } from '../server/launch.ts';
 import { PASSWORD, PIN } from './client.ts';
 
+/** 设为 1 时，董事和审计机构按自持密钥建立，与正式环境相同。签名由 test/device.ts 模拟的硬件钱包完成 */
+const selfCustody = process.env.SELF_CUSTODY === '1';
+const deviceWallet = async (key: Hex) => (await import('../test/device.ts')).walletOf(key);
+
 export async function createStaff(log = console.log) {
   if (config.production) throw new Error('这个脚本使用公开的测试密码,不能用于正式环境。请运行 npm run staff:production。');
   if (await one('SELECT 1 FROM users LIMIT 1')) throw new Error('数据库里已有账户。如需重来,请先部署新合约并运行 npm run reset。');
@@ -17,7 +21,7 @@ export async function createStaff(log = console.log) {
     ...k.governanceSigners.map((x: Hex, i: number): [string, Role, string, Hex] => [`director${i + 1}`, 'director', `董事${'甲乙丙丁戊己庚'[i]}`, x]),
     ['compliance', 'compliance', '合规官', k.compliance], ['navsubmit', 'nav_submitter', '净值提交人', k.navSubmitter], ['navreview', 'nav_reviewer', '净值复核人', k.navReviewer],
     ['auditor', 'auditor', '审计机构', k.auditor], ['treasurer', 'treasurer', '出纳', k.treasurer], ['reviewer', 'treasury_reviewer', '资金复核人', k.treasuryReviewer], ['reconciler', 'reconciler', '对账员', k.reconciler]];
-  for (const [username, role, displayName, privateKey] of staff) await createUser({ username, role, displayName, privateKey, password: PASSWORD, pin: PIN });
+  for (const [username, role, displayName, privateKey] of staff) await createUser({ username, role, displayName, ...(selfCustody && ['director', 'auditor'].includes(role) ? { wallet: await deviceWallet(privateKey) } : { privateKey }), password: PASSWORD, pin: PIN });
   log(`已建立 ${staff.length} 个管理账户`);
 }
 if (import.meta.main) {

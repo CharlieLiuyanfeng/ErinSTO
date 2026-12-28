@@ -5,6 +5,8 @@ import type { Hex } from 'viem';
 import { audit, getMeta, one, q, tx, type Q, type Row } from './db.ts';
 import { isLive, needLive, needSetup } from './launch.ts';
 import { checkSecret, hashSecret, open, seal, sha, token } from './crypto.ts';
+import { withWalletSig } from './self-custody.ts';
+import type { QrWallet } from './qr-wallet.ts';
 import { matchTotp, newTotpSecret, totpQr } from './totp.ts';
 import { config } from './config.ts';
 import { issueCaptcha, takeCaptcha } from './captcha.ts';
@@ -20,7 +22,7 @@ const MAX_FAIL = 5, LOCK_MIN = 15;
 /** 股东登录连续错误这么多次后，须填图形验证码；隔一天没有再错就重新计 */
 const CAPTCHA_AFTER = 2;
 
-export interface NewUser { username: string; password: string; pin: string; role: Role; displayName: string; privateKey?: Hex; walletActive?: boolean; /** 密码是一次性的：这么多天内有效，首次登录必须更换 */ tempDays?: number }
+export interface NewUser { username: string; password: string; pin: string; role: Role; displayName: string; privateKey?: Hex; /** 本人硬件钱包的地址，与 privateKey 二选一 */ wallet?: QrWallet; walletActive?: boolean; /** 密码是一次性的：这么多天内有效，首次登录必须更换 */ tempDays?: number }
 /** also 与建账户在同一个事务里执行，失败时一起撤销 */
 export async function createUser(u: NewUser, also?: (t: Q, id: number) => Promise<void>): Promise<number> {
   const pw = await hashSecret(u.password), pin = await hashSecret(u.pin);
@@ -29,6 +31,7 @@ export async function createUser(u: NewUser, also?: (t: Q, id: number) => Promis
       [u.username, pw, pin, u.role, u.displayName, u.tempDays ?? null]);
     if (!r) fail('用户名已被使用', 'USERNAME_TAKEN', 409);
     if (u.privateKey) await t.query('INSERT INTO wallets(address,user_id,key_enc,active) VALUES ($1,$2,$3,$4)', [privateKeyToAccount(u.privateKey).address, r.id, seal(u.privateKey), u.walletActive ?? true]);
+    if (u.wallet) await t.query('INSERT INTO wallets(address,user_id,path,xfp,active) VALUES ($1,$2,$3,$4,true)', [u.wallet.address, r.id, u.wallet.path, u.wallet.xfp]);
     await also?.(t, r.id);
     return r.id;
   });
@@ -226,7 +229,7 @@ export function action(app: FastifyInstance, url: string, roles: Role[], fn: Han
       fail('相同请求刚刚失败，请重试', 'IN_PROGRESS', 409);
     }
     try {
-      const out = JSON.stringify((await fn(req)) ?? { ok: true }, big);
+      const out = JSON.stringify((await withWalletSig(req.body?.walletSig, () => fn(req))) ?? { ok: true }, big);
       await q('UPDATE idempotency SET status=200, body=$3 WHERE user_id=$1 AND key=$2', [req.user.id, id, opts.onceOnly ? JSON.stringify(opts.onceOnly) : out]);
       return reply.type('application/json').send(out);
     } catch (e) {

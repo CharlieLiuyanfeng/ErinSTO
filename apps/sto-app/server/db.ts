@@ -21,6 +21,13 @@ CREATE TABLE IF NOT EXISTS wallets (
   address text PRIMARY KEY, user_id int NOT NULL REFERENCES users(id), key_enc text NOT NULL,
   active boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_wallet ON wallets(user_id) WHERE active;
+-- 自持密钥的钱包没有 key_enc，只记硬件钱包上的派生路径和指纹；两者必有其一
+ALTER TABLE wallets ALTER COLUMN key_enc DROP NOT NULL;
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS path text;
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS xfp text;
+-- 等待硬件钱包签名的内容。tx 是待签交易，签名回来后按原样发送
+CREATE TABLE IF NOT EXISTS sign_requests (
+  id text PRIMARY KEY, user_id int NOT NULL REFERENCES users(id), digest text NOT NULL, tx text, created_at timestamptz NOT NULL DEFAULT now());
 -- 准入档案。姓名、证件号等为密文;链上只有 kyc_hash 和 investor_id
 CREATE TABLE IF NOT EXISTS investors (
   id serial PRIMARY KEY, user_id int UNIQUE NOT NULL REFERENCES users(id), member_no text UNIQUE,

@@ -13,6 +13,7 @@ const { syncEvents } = await import('../server/indexer.ts');
 const { startKeeper } = await import('../server/keeper.ts');
 const { config } = await import('../server/config.ts');
 const { Client, Refused, until, PASSWORD } = await import('../scripts/client.ts');
+if (process.env.SELF_CUSTODY === '1') { const { Device } = await import('./device.ts'), d = new Device(); Client.device = (ask) => d.sign(ask.frames); } // 董事和审计机构用模拟的硬件钱包签名
 
 let pass = 0; const failed: string[] = [];
 const only = process.env.ONLY;

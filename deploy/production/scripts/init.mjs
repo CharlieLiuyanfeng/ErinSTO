@@ -7,7 +7,7 @@ import { dirname, resolve } from "node:path";
 
 const require = createRequire("/sto/devnet/package.json");
 const { SigningKey, Wallet, computeAddress, encodeRlp } = require("ethers");
-const OUT = process.env.OUT ?? "/work", NODES = 4, DIRECTORS = 5, SUBNET = "172.30.58";
+const OUT = process.env.OUT ?? "/work", NODES = 4, SUBNET = "172.30.58";
 const chainId = Number(process.env.CHAIN_ID);
 if (!Number.isSafeInteger(chainId) || chainId <= 0 || chainId === 20260) throw new Error("请在 .env 设置正式链的 CHAIN_ID,不能用测试链的 20260");
 for (const d of ["secrets/nodes/node1/key", "secrets/app/roles.json", "secrets/app/master.key", "secrets/db_password", "config/genesis.json", "deployment/production.json"]) if (existsSync(resolve(OUT, d))) throw new Error(`${d} 已存在。覆盖会让现有的链和数据永久无法使用,所以不处理`);
@@ -38,11 +38,12 @@ write("config/static-nodes.json", json(nodes.map((k, i) => `enode://${SigningKey
 
 chmodSync(resolve(OUT, "config"), 0o755); // 创世配置不含机密
 
-const names = ["deployer", "compliance", "navSubmitter", "navReviewer", "auditor", "treasurer", "treasuryReviewer", "reconciler", "service"];
-write("secrets/app/roles.json", json({ ...Object.fromEntries(names.map((n) => [n, newKey()])), governanceSigners: Array.from({ length: DIRECTORS }, newKey) }));
+// 董事和审计机构的私钥由本人的硬件钱包生成,这里不生成也接触不到
+const names = ["deployer", "compliance", "navSubmitter", "navReviewer", "treasurer", "treasuryReviewer", "reconciler", "service"];
+write("secrets/app/roles.json", json(Object.fromEntries(names.map((n) => [n, newKey()]))));
 write("secrets/app/master.key", randomBytes(32).toString("hex") + "\n");
 const password = randomBytes(32).toString("hex");
 write("secrets/db_password", password);
 write("secrets/app/database_url", `postgres://sto:${password}@db:5432/sto\n`);
 mkdirSync(resolve(OUT, "deployment"), { recursive: true });
-console.log(`已生成 ${NODES} 个节点、${DIRECTORS} 名董事和其他岗位的新密钥,chainId ${chainId}。文件在 secrets/ 和 config/。`);
+console.log(`已生成 ${NODES} 个节点和 ${names.length} 个岗位的新密钥,chainId ${chainId}。文件在 secrets/ 和 config/。`);

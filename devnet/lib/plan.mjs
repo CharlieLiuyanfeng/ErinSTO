@@ -1,10 +1,11 @@
-import { Contract, ContractFactory, Interface, Wallet, getCreateAddress, hexlify, toUtf8Bytes } from "ethers";
+import { Contract, ContractFactory, Interface, Wallet, getAddress, getCreateAddress, hexlify, isAddress, toUtf8Bytes } from "ethers";
 import { compile } from "./compile.mjs";
 import { KEYS, PARAMS, connect, requireLocalChain } from "./env.mjs";
 import { SAFE_ARTIFACTS, planSafe } from "./safe.mjs";
 import { Sender } from "./tx.mjs";
 
-const addr = (k) => new Wallet(k).address;
+/** 私钥或地址都可以:自持密钥的签名人只有地址 */
+const addr = (k) => (isAddress(k) ? getAddress(k) : new Wallet(k).address);
 export const CONTRACTS = ["AccessManager", "IdentityRegistry", "ShareToken", "NavOracle", "ShareExchange", "CashVoucher",
   "DividendDistributor", "CaseController", "CorporateActions"];
 
