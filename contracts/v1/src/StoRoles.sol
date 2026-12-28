@@ -16,6 +16,8 @@ library StoRoles {
     uint64 internal constant GUARDIAN = 8;
     /// @dev 治理持有,执行延时 48 小时
     uint64 internal constant UPGRADER = 9;
+    /// @dev 独立审计方:复核冻结和限制资格。与 NavOracle 的审计签名人是同一账户,更换时两处都要改
+    uint64 internal constant AUDITOR = 10;
 
     // 合约角色,只授予对应合约
     uint64 internal constant EXCHANGE = 20;

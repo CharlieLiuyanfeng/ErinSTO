@@ -17,7 +17,7 @@ contract PermissionsTest is Base {
 
     /// 合约角色不授予任何个人;部署者没有残留权限
     function test_contractRolesHeldOnlyByContracts() public view {
-        address[8] memory people = [
+        address[9] memory people = [
             p.governance,
             p.compliance,
             p.navSubmitter,
@@ -25,6 +25,7 @@ contract PermissionsTest is Base {
             p.treasurer,
             p.treasuryReviewer,
             p.reconciler,
+            c.auditor,
             address(this)
         ];
         for (uint64 role = StoRoles.EXCHANGE; role <= StoRoles.NAV_ADJUSTER; ++role) {
@@ -178,12 +179,14 @@ contract PermissionsTest is Base {
     }
 
     function test_separationEnforcedAtDeployment() public {
+        vm.expectRevert(StoDeployment.RolesNotSeparated.selector);
+        this.checkPeople(p, p.compliance); // 审计方不能兼任合规官
         p.treasuryReviewer = p.treasurer;
         vm.expectRevert(StoDeployment.RolesNotSeparated.selector);
-        this.checkPeople(p);
+        this.checkPeople(p, c.auditor);
     }
 
-    function checkPeople(StoDeployment.People memory people) external pure {
-        StoDeployment.checkSeparation(people);
+    function checkPeople(StoDeployment.People memory people, address auditor) external pure {
+        StoDeployment.checkSeparation(people, auditor);
     }
 }

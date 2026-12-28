@@ -200,15 +200,34 @@ await test('分红:快照除息、越界挂单自动失效、注资、领取一�
   await refused(h2.post(`/portal/dividends/${did}/claim`), 'AlreadyClaimed');
   await tr.post(`/admin/dividends/${did}/pay`); const l = (await tr.get('/admin/dividends')).list[0]; assert.ok(l.holders.every((x: any) => x.claimed)); assert.ok(BigInt(l.paid) <= BigInt(l.total));
 });
-await test('冻结:挂单撤销且不能交易,解冻须多签', async () => {
+const review = (caseId: string, by = aud) => by.post(`/admin/cases/${caseId}/review`, { approve: true });
+await test('冻结:合规官提交后不受影响,审计机构复核才生效,解冻须多签', async () => {
   const id = await sell(h4, '10', plainPrice((await market()).price.minPrice)), inv = await investor('示例股东04'), ev = await comp.doc('依据.txt', '虚构文件');
-  await comp.post('/admin/cases/freeze', { investor: inv.id, evidenceHash: ev });
+  const listed = async (caseId: string) => (await aud.get('/admin/cases')).reviews.find((r: any) => r.id === caseId), todo = async () => (await aud.get('/admin/overview')).todos.find((t: any) => t.page === 'cases')?.n ?? 0;
+  // 复核前:挂单仍有效,账户未冻结,其他岗位都不能代为批准
+  const f = await comp.post('/admin/cases/freeze', { investor: inv.id, evidenceHash: ev });
+  assert.equal((await order(id)).status, 'open'); assert.equal((await pos(h4)).frozen, false); assert.equal(await todo(), 1); assert.match((await listed(f.caseId)).name, /示例股东04/); assert.equal((await listed(f.caseId)).scope, '冻结整个账户');
+  await refused(review(f.caseId, comp), 'FORBIDDEN'); await refused(review(f.caseId, dir[0]), 'FORBIDDEN'); await refused(dir[0].post('/admin/proposals', { kind: 'case', caseId: f.caseId }), 'WrongApprover');
+  await refused(aud.post('/admin/cases/freeze', { investor: inv.id, evidenceHash: ev }), 'FORBIDDEN');
+  // 驳回须写原因,驳回和撤回都不影响股东
+  await refused(aud.post(`/admin/cases/${f.caseId}/review`, { approve: false }), 'BAD_REQUEST'); await aud.post(`/admin/cases/${f.caseId}/review`, { approve: false, reason: '依据不足' });
+  assert.equal((await listed(f.caseId)).reason, '依据不足'); await refused(review(f.caseId), 'CaseNotExecutable');
+  const w = await comp.post('/admin/cases/freeze', { investor: inv.id, evidenceHash: ev }); await comp.post(`/admin/cases/${w.caseId}/reject`); assert.equal((await listed(w.caseId)).withdrawn, true);
+  assert.equal((await order(id)).status, 'open'); assert.equal((await pos(h4)).frozen, false);
+  const g = await comp.post('/admin/cases/freeze', { investor: inv.id, evidenceHash: ev }); await review(g.caseId); assert.equal((await pos(h4)).frozen, true); assert.equal(await todo(), 0);
   assert.equal((await order(id)).status, 'cancelled'); await refused(sell(h4, '10', plainPrice((await market()).price.minPrice)), /TransferRejected|InvestorIsFrozen|AccessManaged/);
   const c = await comp.post('/admin/cases', { kind: 'unfreeze', investor: inv.id, evidenceHash: ev }); await govern({ kind: 'case', caseId: c.caseId }, comp);
   const p0 = (await market()).price.minPrice, price = plainPrice(p0);
   await h4.post(`/portal/orders/${await sell(h4, '10', price)}/cancel`);
-  await comp.post('/admin/cases/freeze', { investor: inv.id, amount: '100', evidenceHash: ev }); assert.equal((await pos(h4)).frozenAmount, '100');
+  const n = await comp.post('/admin/cases/freeze', { investor: inv.id, amount: '100', evidenceHash: ev }); assert.equal((await pos(h4)).frozenAmount, '0'); await review(n.caseId); assert.equal((await pos(h4)).frozenAmount, '100');
   const e = await comp.post('/admin/cases', { kind: 'unfreeze', scope: 'amount', amount: '30', investor: inv.id, evidenceHash: ev }); await govern({ kind: 'case', caseId: e.caseId }, comp); assert.equal((await pos(h4)).frozenAmount, '30');
+});
+await test('限制资格:与冻结一样须审计机构复核,恢复正常立即生效', async () => {
+  const inv = await investor('示例股东04'), ev = await comp.doc('资格.txt', '虚构'), status = async () => (await investor('示例股东04')).chainStatus;
+  await refused(comp.post(`/admin/investors/${inv.id}/status`, { status: '2' }), 'BAD_REQUEST');
+  const c = await comp.post(`/admin/investors/${inv.id}/status`, { status: '2', evidenceHash: ev }); assert.equal(await status(), 1);
+  await review(c.caseId); assert.equal(await status(), 2); await refused(sell(h4, '1', plainPrice((await market()).price.minPrice)), 'TransferRejected');
+  await comp.post(`/admin/investors/${inv.id}/status`, { status: '1' }); assert.equal(await status(), 1);
 });
 await test('质押:登记后不能挂单,解除后恢复', async () => {
   const inv = await investor('示例股东02'), ev = await comp.doc('质押.txt', '虚构'), b = await pos(h2);

@@ -155,8 +155,13 @@ ok("分红按基准时点持股计算,自领和代发合计加余数等于总额
 const replacement = a.address(key(200)), balance = await token.balanceOf(p2.wallet);
 const replaceCase = await a.propose("proposeReplaceWallet", p2.wallet, replacement, WHY);
 await refused(UNAUTHORIZED, at.compliance, cases, "executeCase", replaceCase);
+const freezeCase = await a.propose("proposeFreeze", seller.id, "0x" + "0".repeat(40), 0, WHY);
+equal(await token.isInvestorFrozen(seller.id), false); // 复核前不受影响
+equal(await market.orderStatus(order), 2n);
+await refused(UNAUTHORIZED, at.compliance, cases, "approveReview", freezeCase);
+await refused("WrongApprover", safeAddress, cases, "executeCase", freezeCase);
 const [frozen] = await Promise.all([
-  sender.send(KEYS.compliance, cases, "freezeInvestor", seller.id, WHY), a.govern(cases, "executeCase", replaceCase)]);
+  sender.send(KEYS.auditor, cases, "approveReview", freezeCase), a.govern(cases, "executeCase", replaceCase)]);
 equal(await token.balanceOf(replacement), balance);
 equal(await token.balanceOf(p2.wallet), 0n);
 equal(await registry.investorIdOf(replacement), p2.id);
@@ -165,7 +170,7 @@ equal(await market.orderStatus(order), 4n);
 await refused("TransferRejected:5", seller.wallet, market, "createOrder", 1, 800, "0x" + "0".repeat(64), 86_400, false);
 await a.govern(cases, "executeCase", await a.propose("proposeUnfreeze", seller.id, "0x" + "0".repeat(40), 0, WHY));
 equal(await token.isInvestorFrozen(seller.id), false);
-ok("换钱包和解冻须合规发起、多签执行;冻结立即生效并撤销挂单");
+ok("换钱包和解冻须合规发起、多签执行;冻结须合规提交、审计方复核,复核后才生效并撤销挂单");
 
 // ---- 回购、增资、拆股
 const consent = await new Wallet(p3.key).signTypedData(

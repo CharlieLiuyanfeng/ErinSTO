@@ -111,8 +111,7 @@ contract DividendTest is Market {
 
     function test_TC_D06_frozenSkippedThenClaims() public {
         uint256 x = _openDividend(10_000);
-        vm.prank(p.compliance);
-        cases.freezeInvestor(id(1), WHY);
+        _freeze(1);
         bytes32[] memory ids = new bytes32[](2);
         (ids[0], ids[1]) = (id(1), id(2));
         vm.prank(p.treasurer);

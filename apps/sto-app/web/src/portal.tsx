@@ -19,7 +19,7 @@ function Home({ go }: { go: (p: string) => void }) {
     {person?.status !== 'pending' && <button className="b" onClick={() => go('account')}>填写准入申请</button>}</>;
   const value = m.price ? (BigInt(p.balance) * BigInt(m.price.navPerToken)) / 10000n : null, why = blocked(m);
   return <><h1>你持有 <span className="key">{int(p.balance)} 枚</span>股权，占 {pct(p.balance, m.supply)}</h1>
-    {p.frozen && <div className="note bad">账户已冻结，不能交易、出金或领取分红。名额和分红权益保留，请联系合规官。</div>}
+    {p.frozen && <div className="note bad">账户已冻结，不能交易、出金或领取分红。名额和分红权益保留。冻结由合规官提交、审计机构复核，如有异议请联系公司。</div>}
     {p.cash.debt !== '0' && <div className="note bad">账户有 {money(p.cash.debt)} 元欠款，资金已停用，请联系财务。</div>}
     {why && <div className="note">{why}。</div>}
     {notices > 0 && <div className="note"><span>公司有 {notices} 项减资正在公示。</span><button className="b sm" onClick={() => go('capital')}>去查看</button></div>}

@@ -83,7 +83,7 @@ library StoDeployment {
 
     /// @notice 设置函数权限并授予角色。没有列出的 restricted 函数默认只有 ADMIN 可调用。
     function configure(Deployed memory d, People memory p, Config memory c) internal {
-        checkSeparation(p);
+        checkSeparation(p, c.auditor);
         d.registry.setShareToken(address(d.token)); // 此时部署者仍是 ADMIN
         _setFunctions(d);
         _grantPeople(d.manager, p, c);
@@ -97,9 +97,17 @@ library StoDeployment {
     }
 
     /// @dev 只能检查地址不同;是否为同一自然人须由人核实
-    function checkSeparation(People memory p) internal pure {
-        address[7] memory a =
-            [p.governance, p.compliance, p.navSubmitter, p.navReviewer, p.treasurer, p.treasuryReviewer, p.reconciler];
+    function checkSeparation(People memory p, address auditor) internal pure {
+        address[8] memory a = [
+            p.governance,
+            p.compliance,
+            p.navSubmitter,
+            p.navReviewer,
+            p.treasurer,
+            p.treasuryReviewer,
+            p.reconciler,
+            auditor
+        ];
         for (uint256 i; i < a.length; ++i) {
             if (a[i] == address(0)) revert RolesNotSeparated();
             for (uint256 j = i + 1; j < a.length; ++j) {
@@ -116,12 +124,9 @@ library StoDeployment {
             m,
             t,
             StoRoles.COMPLIANCE,
-            _three(
-                IdentityRegistry.registerInvestor.selector,
-                IdentityRegistry.updateKyc.selector,
-                IdentityRegistry.setInvestorStatus.selector
-            )
+            _two(IdentityRegistry.registerInvestor.selector, IdentityRegistry.updateKyc.selector)
         );
+        _allow(m, t, StoRoles.CASE_EXECUTOR, _one(IdentityRegistry.setInvestorStatus.selector));
         _allow(
             m,
             t,
@@ -235,7 +240,14 @@ library StoDeployment {
             m,
             t,
             StoRoles.COMPLIANCE,
-            _two(CaseController.freezeInvestor.selector, CaseController.freezeAmount.selector)
+            _three(
+                CaseController.proposeFreeze.selector,
+                CaseController.proposeRestrictStatus.selector,
+                CaseController.restoreStatus.selector
+            )
+        );
+        _allow(
+            m, t, StoRoles.AUDITOR, _two(CaseController.approveReview.selector, CaseController.rejectReview.selector)
         );
         _allow(
             m,
@@ -282,6 +294,7 @@ library StoDeployment {
         m.grantRole(StoRoles.TREASURER, p.treasurer, 0);
         m.grantRole(StoRoles.TREASURY_REVIEWER, p.treasuryReviewer, 0);
         m.grantRole(StoRoles.RECONCILER, p.reconciler, 0);
+        m.grantRole(StoRoles.AUDITOR, c.auditor, 0);
     }
 
     function _grantContracts(Deployed memory d) private {

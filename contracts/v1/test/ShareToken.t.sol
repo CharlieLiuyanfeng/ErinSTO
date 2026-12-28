@@ -166,8 +166,7 @@ contract ShareTokenTest is Market {
     }
 
     function test_suspendedOrEstateCannotTrade() public {
-        vm.prank(p.compliance);
-        registry.setInvestorStatus(id(1), IIdentityRegistry.InvestorStatus.Estate);
+        _restrict(1, IIdentityRegistry.InvestorStatus.Estate);
         assertEq(token.holderCount(), 50); // 仍占名额
         _expectReject(IShareToken.TransferCode.SenderNotEligible, w(1), address(0), 1);
         _order(1, 1, PAR);
