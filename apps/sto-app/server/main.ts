@@ -8,6 +8,7 @@ import { config, ROOT } from './config.ts';
 import { closeDb, getMeta, one, openDb, setMeta } from './db.ts';
 import { connect, dep, explain, onAfterTx, pub } from './chain.ts';
 import { checkSameChain, syncEvents } from './indexer.ts';
+import { checkProduction, limitLogins } from './production.ts';
 import { authRoutes, big, need } from './auth.ts';
 import { portalRoutes } from './routes-portal.ts';
 import { adminRoutes } from './routes-admin.ts';
@@ -23,6 +24,7 @@ export async function boot() {
   await openDb();
   await connect();
   await checkSameChain();
+  if (config.production) await checkProduction();
   if (!(await getMeta('bank_salt'))) await setMeta('bank_salt', randomHex32());
   if (!(await getMeta('company_name'))) await setMeta('company_name', process.env.COMPANY_NAME ?? '示例公司');
   await adoptExisting();
@@ -31,9 +33,10 @@ export async function boot() {
 }
 
 export async function buildApp() {
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' }, bodyLimit: 15 * 1024 * 1024 });
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' }, bodyLimit: 15 * 1024 * 1024, trustProxy: config.production }); // 正式环境只有反向代理能访问本服务
   app.setReplySerializer((p) => JSON.stringify(p, big));
   await app.register(cookie);
+  limitLogins(app);
   app.addHook('onSend', async (_req, reply) => {
     reply.header('x-content-type-options', 'nosniff').header('x-frame-options', 'DENY').header('referrer-policy', 'no-referrer')
       .header('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -51,7 +54,10 @@ export async function buildApp() {
     if (!d || (req.user.role === 'shareholder' && !d.public && !(await maySeeResolution(req.user.id, String(req.params.hash).toLowerCase())))) throw new AppError('文件不存在', 'NOT_FOUND', 404);
     return reply.type('application/octet-stream').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`).send(d.sealed ? openBytes(Buffer.from(d.content)) : Buffer.from(d.content));
   });
-  app.get('/api/health', async () => ({ ok: true, block: (await pub.getBlockNumber()).toString(), chainId: dep.chainId, chainName: CHAIN_NAME }));
+  app.get('/api/health', async (_req, reply) => {
+    const b = await pub.getBlock(), ok = !config.production || Date.now() / 1000 - Number(b.timestamp) < 120; // 两分钟没有新区块即视为停链
+    return reply.status(ok ? 200 : 503).send({ ok, block: b.number.toString(), chainId: dep.chainId, chainName: CHAIN_NAME });
+  });
   const dist = path.join(ROOT, 'dist');
   if (fs.existsSync(dist)) {
     await app.register(fstatic, { root: dist });

@@ -1,0 +1,14 @@
+[
+  { "username": "director1", "role": "director", "name": "<待填写>" },
+  { "username": "director2", "role": "director", "name": "<待填写>" },
+  { "username": "director3", "role": "director", "name": "<待填写>" },
+  { "username": "director4", "role": "director", "name": "<待填写>" },
+  { "username": "director5", "role": "director", "name": "<待填写>" },
+  { "username": "compliance", "role": "compliance", "name": "<待填写>" },
+  { "username": "navsubmit", "role": "nav_submitter", "name": "<待填写>" },
+  { "username": "navreview", "role": "nav_reviewer", "name": "<待填写>" },
+  { "username": "auditor", "role": "auditor", "name": "<待填写>" },
+  { "username": "treasurer", "role": "treasurer", "name": "<待填写>" },
+  { "username": "reviewer", "role": "treasury_reviewer", "name": "<待填写>" },
+  { "username": "reconciler", "role": "reconciler", "name": "<待填写>" }
+]

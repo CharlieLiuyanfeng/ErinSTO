@@ -9,6 +9,7 @@ import { isLive } from '../server/launch.ts';
 import { PASSWORD, PIN } from './client.ts';
 
 export async function createStaff(log = console.log) {
+  if (config.production) throw new Error('这个脚本使用公开的测试密码,不能用于正式环境。请运行 npm run staff:production。');
   if (await one('SELECT 1 FROM users LIMIT 1')) throw new Error('数据库里已有账户。如需重来,请先部署新合约并运行 npm run reset。');
   if (await isLive()) throw new Error('这套合约已经发行过股权,不能重新初始化。请先部署新合约并运行 npm run reset。');
   const k = JSON.parse(fs.readFileSync(config.keysFile, 'utf8'));

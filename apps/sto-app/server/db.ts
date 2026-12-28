@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS launch_signatures (
   created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (signer, message));
 -- 附件可能含股东资料，新上传的都加密保存；以前上传的保持原样
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS sealed boolean NOT NULL DEFAULT false;
+-- temp_until 非空:当前是一次性密码,到期作废;登录后必须先设自己的密码。totp 是双重验证的密钥(密文),totp_step 防止同一验证码用两次
+ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_until timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enc text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_new_enc text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_step bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS tx_log (
   id serial PRIMARY KEY, user_id int REFERENCES users(id), idem_key text, contract text NOT NULL, fn text NOT NULL, args jsonb NOT NULL,
   status text NOT NULL, tx_hash text, error text, created_at timestamptz NOT NULL DEFAULT now());
