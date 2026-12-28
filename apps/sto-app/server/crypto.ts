@@ -6,18 +6,19 @@ import { masterKey } from './config.ts';
 let mk: Buffer | undefined;
 const key = () => (mk ??= masterKey());
 
-export function seal(plain: string): string {
+export function sealBytes(plain: Buffer): Buffer {
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', key(), iv);
-  const body = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
-  return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64');
+  const body = Buffer.concat([c.update(plain), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), body]);
 }
-export function open(enc: string): string {
-  const b = Buffer.from(enc, 'base64');
+export function openBytes(b: Buffer): Buffer {
   const d = createDecipheriv('aes-256-gcm', key(), b.subarray(0, 12));
   d.setAuthTag(b.subarray(12, 28));
-  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
+  return Buffer.concat([d.update(b.subarray(28)), d.final()]);
 }
+export const seal = (plain: string): string => sealBytes(Buffer.from(plain, 'utf8')).toString('base64');
+export const open = (enc: string): string => openBytes(Buffer.from(enc, 'base64')).toString('utf8');
 
 const kdf = promisify(scrypt) as (p: string, s: Buffer, n: number) => Promise<Buffer>;
 export async function hashSecret(s: string): Promise<string> {

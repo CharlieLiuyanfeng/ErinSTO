@@ -67,6 +67,7 @@ npm run dev
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
+| `SHARE_NAME`、`SHARE_SYMBOL` | Demo Equity、DEMO | 股权名称和代码。写进合约,部署后不能修改 |
 | `NOTICE_PERIOD_SECONDS` | 10 | NAV 公示期。正式值为 24 小时 |
 | `NAV_VALIDITY_SECONDS` | 15552000 | NAV 有效期,180 天 |
 | `ROFR_NOTICE_SECONDS` | 60 | 优先购买通知期。功能默认开启。正式建议值为 30 天,也是合约允许的上限。部署后可在管理后台「交易规则」修改 |

@@ -64,6 +64,12 @@ ALTER TABLE corporate_actions ADD COLUMN IF NOT EXISTS notice_seconds bigint NOT
 CREATE TABLE IF NOT EXISTS corporate_items (
   action_id int NOT NULL REFERENCES corporate_actions(id), investor_ref int NOT NULL REFERENCES investors(id), offered text NOT NULL, shares text,
   status text NOT NULL, wallet text, consent text, responded_at timestamptz, PRIMARY KEY (action_id, investor_ref));
+-- 初始股东名册，只在系统启用前可以修改。资料为密文；激活码只存哈希。user_id 在本人激活后写入
+CREATE TABLE IF NOT EXISTS init_roster (
+  id serial PRIMARY KEY, seq int NOT NULL, kind text NOT NULL, pii_enc text NOT NULL, shares text NOT NULL,
+  user_id int UNIQUE REFERENCES users(id), code_hash text UNIQUE, code_expires_at timestamptz, code_tries int NOT NULL DEFAULT 0);
+-- 附件可能含股东资料，新上传的都加密保存；以前上传的保持原样
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS sealed boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS tx_log (
   id serial PRIMARY KEY, user_id int REFERENCES users(id), idem_key text, contract text NOT NULL, fn text NOT NULL, args jsonb NOT NULL,
   status text NOT NULL, tx_hash text, error text, created_at timestamptz NOT NULL DEFAULT now());

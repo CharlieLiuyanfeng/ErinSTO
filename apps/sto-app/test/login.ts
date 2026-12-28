@@ -6,13 +6,13 @@ import assert from 'node:assert/strict';
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sto-login-'));
 process.env.DATABASE_URL = process.env.E2E_DATABASE_URL ?? ''; // 必须是空的测试库
 const { buildApp } = await import('../server/main.ts');
-const { closeDb, openDb, q } = await import('../server/db.ts');
+const { closeDb, openDb, q, setMeta } = await import('../server/db.ts');
 const { createUser } = await import('../server/auth.ts');
 const { issueCaptcha } = await import('../server/captcha.ts');
 
 let pass = 0, failed = 0;
 const test = async (name: string, f: () => Promise<void>) => { try { await f(); pass++; console.log(`  通过 ${name}`); } catch (e: any) { failed++; console.log(`  失败 ${name}\n    ${e.stack}`); } };
-await openDb();
+await openDb(); await setMeta('live', '{}'); // 启用前不开放注册
 const app = await buildApp(), PW = 'right-password';
 const user = (username: string, role: 'shareholder' | 'compliance' = 'shareholder') => createUser({ username, password: PW, pin: '123456', role, displayName: username });
 const post = async (url: string, payload: object) => { const r = await app.inject({ method: 'POST', url, payload }); return { status: r.statusCode, ...r.json() }; };

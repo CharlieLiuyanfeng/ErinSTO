@@ -37,8 +37,9 @@ function seconds(name, fallback) {
 }
 
 export const PARAMS = {
-  name: "Demo Equity",
-  symbol: "DEMO",
+  // 股权名称和代码写进合约,部署后不能改。正式部署前用环境变量指定,初始化页面会显示出来供董事核对
+  name: process.env.SHARE_NAME?.trim() || "Demo Equity",
+  symbol: process.env.SHARE_SYMBOL?.trim() || "DEMO",
   currency: "CNY",
   bandBps: 1000,
   noticePeriod: seconds("NOTICE_PERIOD_SECONDS", 10),
