@@ -5,13 +5,15 @@ import { audit, one, q, tx, type Row } from './db.ts';
 import { AppError, fail } from './errors.ts';
 import { propose } from './gov.ts';
 import { syncEvents } from './indexer.ts';
-import { market, people, type Person } from './views.ts';
+import { market, people, personOfUser, type Person } from './views.ts';
 import { allocate, navAfter } from '../shared/capital.ts';
+import { span } from '../shared/duration.ts';
 
 /**
  * 增资、回购、减资。
  * 合约只允许治理多签执行，付款、股本变化和净值重算在同一笔交易内完成。
  * 增资从认购人账户扣款，合约不核对认购人是否同意，所以这里必须先取得本人签名确认，提案只能由已确认的记录生成。
+ * 减资发起后先公示，公示期满才能提交多签。时长在发起时定下，之后改设置不影响已发起的减资。
  */
 export type Kind = 'issue' | 'buyback' | 'reduce';
 export const KIND_NAME: Record<Kind, string> = { issue: '增资', buyback: '回购', reduce: '减资' };
@@ -21,7 +23,7 @@ const approved = async () => (await people()).filter((p) => p.status === 'approv
 const company = async () => { const id = await read<Hex>('CashVoucher', 'companyAccount'); return { id, available: await read<bigint>('CashVoucher', 'availableOf', [id]) }; };
 const itemsOf = (id: number) => q('SELECT * FROM corporate_items WHERE action_id=$1 ORDER BY investor_ref', [id]);
 
-export interface NewAction { kind: Kind; name: string; price: bigint; shares: bigint; closesAt: number; resolutionHash: Hex; offers: { investor: number; shares: bigint }[] }
+export interface NewAction { kind: Kind; name: string; price: bigint; shares: bigint; /** 增资和回购的答复截止时间；减资按公示期设置计算 */ closesAt: number; resolutionHash: Hex; offers: { investor: number; shares: bigint }[] }
 export async function createAction(userId: number, a: NewAction): Promise<number> {
   const ps = new Map((await approved()).map((p) => [p.id, p])), m = await market();
   if (a.kind !== 'reduce') {
@@ -37,14 +39,15 @@ export async function createAction(userId: number, a: NewAction): Promise<number
     // 净值过期时合约允许按决议价回购，其余状态须在区间内
     if (m.navState === 1 && m.price && (a.price < m.price.minPrice || a.price > m.price.maxPrice)) fail(`价格 ${yuan(a.price)} 超出允许区间 ${yuan(m.price.minPrice)} 至 ${yuan(m.price.maxPrice)}`, 'PriceOutOfBand', 409);
   }
+  const notice = a.kind === 'reduce' ? m.reduceNotice : 0, closesAt = a.kind === 'reduce' ? m.now + notice : a.closesAt;
   if (a.kind === 'reduce') await reduction(a.shares, a.price); // 提前暴露无法等比分配的情况
   return tx(async (t) => {
     // 决议哈希是链上识别一次增资或减资的依据，不能共用，否则无法防止重复执行
     const same = await t.query("SELECT a.kind, a.price, i.investor_ref, i.offered FROM corporate_actions a LEFT JOIN corporate_items i ON i.action_id=a.id WHERE a.resolution_hash=$1 AND a.status<>'cancelled'", [a.resolutionHash]);
     if (a.kind !== 'buyback' && same.some((r) => r.kind !== 'buyback')) fail('这份决议文件已经用于另一次增资或减资，请上传本次的决议文件', 'EXISTS', 409);
     if (a.kind === 'buyback' && same.some((r) => r.kind === 'buyback' && r.investor_ref === a.offers[0].investor && r.offered === a.shares.toString() && r.price === a.price.toString())) fail('同一份决议下已有完全相同的回购', 'EXISTS', 409);
-    const [r] = await t.query("INSERT INTO corporate_actions(kind,name,price,shares,closes_at,resolution_hash,status,created_by) VALUES ($1,$2,$3,$4,$5,$6,'open',$7) RETURNING id",
-      [a.kind, a.name, a.price.toString(), a.shares.toString(), a.closesAt, a.resolutionHash, userId]);
+    const [r] = await t.query("INSERT INTO corporate_actions(kind,name,price,shares,closes_at,resolution_hash,status,created_by,notice_seconds) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$8) RETURNING id",
+      [a.kind, a.name, a.price.toString(), a.shares.toString(), closesAt, a.resolutionHash, userId, notice]);
     for (const x of a.offers) await t.query("INSERT INTO corporate_items(action_id,investor_ref,offered,status) VALUES ($1,$2,$3,'invited')", [r.id, x.investor, x.shares.toString()]);
     await t.query('INSERT INTO audit(user_id,action,detail) VALUES ($1,$2,$3)', [userId, `发起${KIND_NAME[a.kind]}`, JSON.stringify({ id: r.id, name: a.name })]);
     return r.id as number;
@@ -119,7 +122,7 @@ async function callOf(a: Row): Promise<Call> {
   if (a.kind === 'reduce') {
     const r = await reduction(BigInt(a.shares), price), paid = BigInt(a.shares) * price;
     await needCompany(paid);
-    return { fn: 'reduceCapital', args: [r.wallets, r.amounts, price, hash], title: `减资「${a.name}」：等比注销 ${a.shares} 枚，每枚退 ${yuan(price)} 元，共退 ${yuan(paid)} 元。执行时撤销全部挂单`,
+    return { fn: 'reduceCapital', args: [r.wallets, r.amounts, price, hash], title: `减资「${a.name}」：等比注销 ${a.shares} 枚，每枚退 ${yuan(price)} 元，共退 ${yuan(paid)} 元。${Number(a.notice_seconds) ? `已公示 ${span(Number(a.notice_seconds))}。` : ''}执行时撤销全部挂单`,
       lines: r.rows.map((x) => `${x.p.memberNo} ${x.p.pii.name}：注销 ${x.shares} 枚，退 ${yuan(x.amount)} 元`), rows: r.rows.map((x) => ({ ref: x.p.id, shares: x.shares })) };
   }
   const ps = new Map((await approved()).map((p) => [p.id, p]));
@@ -143,6 +146,7 @@ export async function submitAction(userId: number, id: number): Promise<number> 
   const a = (await one("UPDATE corporate_actions SET status='voting' WHERE id=$1 AND status='open' RETURNING *", [id])) ?? fail('这项事项已提交多签或已结束', 'CLOSED', 409);
   try {
     if (a.kind !== 'reduce' && Number(a.closes_at) > await nowOnChain() && (await itemsOf(id)).some((i) => i.status === 'invited')) fail('还有人没有答复。请等全部答复或过了截止时间再提交', 'WAITING', 409);
+    if (a.kind === 'reduce' && Number(a.closes_at) > await nowOnChain()) fail('减资公示期还没有结束，期满后才能提交多签', 'IN_NOTICE', 409);
     const c = await callOf(a);
     const pid = await propose(userId, { kind: 'corporate', title: c.title, detail: { actionId: id, lines: c.lines }, contract: 'CorporateActions', fn: c.fn, args: c.args, evidence: a.resolution_hash });
     await tx(async (t) => {
@@ -172,14 +176,14 @@ export const releaseAction = (proposalId: number) => q("UPDATE corporate_actions
 
 /** 可以提交多签的事项数，用于待办 */
 export async function readyCount(): Promise<number> {
-  return (await one(`SELECT count(*)::int AS n FROM corporate_actions a WHERE status='open' AND (kind='reduce' OR (EXISTS (SELECT 1 FROM corporate_items i WHERE i.action_id=a.id AND i.status='accepted')
+  return (await one(`SELECT count(*)::int AS n FROM corporate_actions a WHERE status='open' AND ((kind='reduce' AND closes_at <= $1) OR (kind<>'reduce' AND EXISTS (SELECT 1 FROM corporate_items i WHERE i.action_id=a.id AND i.status='accepted')
     AND (closes_at <= $1 OR NOT EXISTS (SELECT 1 FROM corporate_items i WHERE i.action_id=a.id AND i.status='invited'))))`, [await nowOnChain()]))!.n;
 }
 export async function inviteCount(investorRef: number): Promise<number> {
   return (await one("SELECT count(*)::int AS n FROM corporate_items i JOIN corporate_actions a ON a.id=i.action_id WHERE i.investor_ref=$1 AND i.status='invited' AND a.status='open' AND a.closes_at > $2", [investorRef, await nowOnChain()]))!.n;
 }
 
-const base = (a: Row) => ({ id: a.id as number, kind: a.kind as Kind, name: a.name as string, price: a.price as string, status: a.status as string, closesAt: Number(a.closes_at), resolutionHash: a.resolution_hash as Hex, tx: a.tx_hash as Hex | null, executedAt: a.executed_at ? Number(a.executed_at) : null });
+const base = (a: Row) => ({ id: a.id as number, kind: a.kind as Kind, name: a.name as string, price: a.price as string, status: a.status as string, closesAt: Number(a.closes_at), notice: Number(a.notice_seconds), resolutionHash: a.resolution_hash as Hex, tx: a.tx_hash as Hex | null, executedAt: a.executed_at ? Number(a.executed_at) : null });
 export async function adminActions() {
   const [as, its, ps, m, c] = await Promise.all([q('SELECT * FROM corporate_actions ORDER BY id DESC'), q('SELECT * FROM corporate_items ORDER BY investor_ref'), approved(), market(), company()]);
   const byRef = new Map(ps.map((p) => [p.id, p]));
@@ -195,7 +199,7 @@ export async function adminActions() {
     }
     const shares = a.kind === 'reduce' ? BigInt(a.shares) : items.reduce((s, i) => s + (i.shares ?? 0n), 0n), out = a.kind !== 'issue';
     const nav = m.price && a.status !== 'executed' && a.status !== 'cancelled' && shares > 0n ? navAfter(m.price.navPerToken, m.supply, out ? -shares : shares, out ? -shares * price : shares * price) : null;
-    return { ...base(a), planned: BigInt(a.shares), shares, amount: shares * price, items, problem, navAfter: nav, waiting: a.kind !== 'reduce' && Number(a.closes_at) > m.now && items.some((i) => i.status === 'invited') };
+    return { ...base(a), planned: BigInt(a.shares), shares, amount: shares * price, items, problem, navAfter: nav, waiting: Number(a.closes_at) > m.now && (a.kind === 'reduce' || items.some((i) => i.status === 'invited')) };
   }));
   return { market: m, companyBalance: c.available, holders, list };
 }
@@ -205,6 +209,15 @@ export async function portalActions(p: Person) {
   const rows = await q("SELECT a.*, i.offered, i.shares AS my_shares, i.status AS my_status FROM corporate_actions a JOIN corporate_items i ON i.action_id=a.id WHERE i.investor_ref=$1 AND (a.kind<>'reduce' OR a.status IN ('voting','executed')) ORDER BY a.id DESC", [p.id]);
   return rows.map((a) => ({ ...base(a), offered: a.offered as string, shares: a.my_shares as string | null, myStatus: a.my_status as string }));
 }
+/** 公示中（含期满待提交）的减资，向全体在册股东公开总数。每人的注销数到提交多签时才按名册固定 */
+export async function reductionNotices(p: Person) {
+  if (await read<bigint>('ShareToken', 'balanceOfInvestor', [p.investorId]) === 0n) return [];
+  return (await q("SELECT * FROM corporate_actions WHERE kind='reduce' AND status='open' AND notice_seconds>0 ORDER BY id DESC")).map((a) => ({ ...base(a), shares: a.shares as string }));
+}
 /** 与事项有关的股东可以下载对应的决议文件 */
-export const maySeeResolution = async (userId: number, hash: string) => Boolean(await one(`SELECT 1 FROM corporate_actions a JOIN corporate_items i ON i.action_id=a.id JOIN investors v ON v.id=i.investor_ref
-  WHERE v.user_id=$1 AND a.resolution_hash=$2 AND a.status<>'cancelled' AND (a.kind<>'reduce' OR a.status IN ('voting','executed'))`, [userId, hash]));
+export async function maySeeResolution(userId: number, hash: string): Promise<boolean> {
+  if (await one(`SELECT 1 FROM corporate_actions a JOIN corporate_items i ON i.action_id=a.id JOIN investors v ON v.id=i.investor_ref
+  WHERE v.user_id=$1 AND a.resolution_hash=$2 AND a.status<>'cancelled' AND (a.kind<>'reduce' OR a.status IN ('voting','executed'))`, [userId, hash])) return true;
+  const p = await personOfUser(userId);
+  return Boolean(p?.status === 'approved' && (await reductionNotices(p)).some((a) => a.resolutionHash === hash));
+}

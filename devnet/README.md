@@ -69,7 +69,7 @@ npm run dev
 |---|---|---|
 | `NOTICE_PERIOD_SECONDS` | 10 | NAV 公示期。正式值为 24 小时 |
 | `NAV_VALIDITY_SECONDS` | 15552000 | NAV 有效期,180 天 |
-| `ROFR_NOTICE_SECONDS` | 60 | 优先购买通知期。正式建议值为 7 天,功能默认关闭 |
+| `ROFR_NOTICE_SECONDS` | 60 | 优先购买通知期。功能默认开启。正式建议值为 30 天,也是合约允许的上限。部署后可在管理后台「交易规则」修改 |
 | `ADMIN_DELAY_SECONDS` | 172800 | 升级合约和改权限的延时,48 小时 |
 | `CONTRACTS_DIR` | `../contracts/v1` | 合约源码目录 |
 

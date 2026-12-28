@@ -5,6 +5,8 @@ import { abiOf, has, pub, read, send, signerOf } from './chain.ts';
 import { audit, getMeta, one, q } from './db.ts';
 import { fileHash, normName, open, saltedHash, seal } from './crypto.ts';
 import { fail } from './errors.ts';
+import { setReductionNotice } from './settings.ts';
+import { span } from '../shared/duration.ts';
 import { adminActions, cancelAction, checkProposal, createAction, readyCount, releaseAction, submitAction } from './corporate.ts';
 import { propose, safeInfo, sign as govSign } from './gov.ts';
 import { cents, intId, qty } from './routes-portal.ts';
@@ -294,6 +296,7 @@ export function adminRoutes(app: FastifyInstance) {
     const shares = kind === 'reduce' ? qty(b.shares, '减资股数') : offers.reduce((s: bigint, x: any) => s + x.shares, 0n);
     return { id: await createAction(u.id, { kind, name, price, shares, offers, closesAt: kind === 'reduce' ? 0 : ts(b.closesAt, '答复截止时间'), resolutionHash: await document(b.evidenceHash, '决议文件') }) };
   }, false);
+  post('/capital/notice', ['director'], async (u, b) => setReductionNotice(u.id, Number(b.seconds)));
   post('/capital/:id/cancel', ['director'], async (u, _b, a) => cancelAction(u.id, intId(a.id)), false);
   post('/capital/:id/submit', ['director'], async (u, _b, a) => ({ proposalId: await submitAction(u.id, intId(a.id)) }));
 
@@ -370,7 +373,7 @@ export function adminRoutes(app: FastifyInstance) {
     const yuan = (v: bigint) => `${v / 100n}.${String(v % 100n).padStart(2, '0')}`;
     switch (b.kind) {
       case 'band': { const bps = Number(b.bps); if (!Number.isInteger(bps) || bps < 1 || bps > 3000) fail('浮动比例须在 0.01% 至 30% 之间'); return { kind: 'band', title: `价格浮动区间改为 ±${bps / 100}%`, detail: { bps }, contract: 'NavOracle', fn: 'scheduleBand', args: [bps] }; }
-      case 'rofr': { const s = Number(b.noticeSeconds); if (!Number.isInteger(s) || s < 1 || s > 60 * 86400) fail('通知期须在 60 天以内'); return { kind: 'rofr', title: `${b.enabled === true ? '开启' : '关闭'}优先购买权，通知期 ${s >= 86400 ? s / 86400 + ' 天' : s + ' 秒'}`, detail: { enabled: b.enabled === true, noticeSeconds: s }, contract: 'ShareExchange', fn: 'setRofrConfig', args: [b.enabled === true, BigInt(s)] }; }
+      case 'rofr': { const s = Number(b.noticeSeconds); if (!Number.isInteger(s) || s < 1 || s > 30 * 86400) fail('通知期须在 1 秒至 30 天之间'); return { kind: 'rofr', title: `${b.enabled === true ? '开启' : '关闭'}优先购买权，通知期 ${span(s)}`, detail: { enabled: b.enabled === true, noticeSeconds: s }, contract: 'ShareExchange', fn: 'setRofrConfig', args: [b.enabled === true, BigInt(s)] }; }
       case 'cap': { const n = qty(b.max, '人数上限'); return { kind: 'cap', title: `股东人数上限改为 ${n} 人`, detail: { max: n.toString() }, contract: 'ShareToken', fn: 'setMaxHolders', args: [n] }; }
       case 'resumeTrading': return { kind: b.kind, title: '恢复交易', detail: {}, contract: 'ShareExchange', fn: 'resumeTrading', args: [] };
       case 'resumeCash': return { kind: b.kind, title: '恢复资金结算', detail: {}, contract: 'CashVoucher', fn: 'resume', args: [] };

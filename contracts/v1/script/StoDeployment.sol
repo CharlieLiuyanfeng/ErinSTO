@@ -27,8 +27,8 @@ library StoDeployment {
         uint16 bandBps; // 1000 = ±10%
         uint64 navNotice; // 24 小时
         uint64 navValidity; // 180 天
-        bool rofrEnabled; // false
-        uint64 rofrNotice; // 7 天
+        bool rofrEnabled; // true
+        uint64 rofrNotice; // 30 天,也是上限
         uint64 caseDelay; // 0
         uint64 caseTtl; // 30 天
         uint32 adminDelay; // 升级与改权限的延时,48 小时

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CHAIN_NAME } from '../../shared/chain-name.ts';
+import { span } from '../../shared/duration.ts';
 import './app.css';
 
 // ---------- 请求 ----------
@@ -42,7 +43,7 @@ export const nav6 = (v: any) => { const d = String(v ?? 0).padStart(7, '0'); ret
 export const toCents = (s: string): bigint | null => { const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(s.trim().replaceAll(',', '')); return m ? BigInt(m[1]) * 100n + BigInt((m[2] ?? '').padEnd(2, '0')) : null; };
 export const pct = (part: any, whole: any) => { const w = BigInt(whole || 0); return w === 0n ? '0%' : (Number((BigInt(part || 0) * 1000000n) / w) / 10000).toFixed(2) + '%'; };
 export const time = (v: any) => { if (!v) return '无'; const d = typeof v === 'number' || /^\d+$/.test(v) ? new Date(Number(v) * 1000) : new Date(v); return d.toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }); };
-export const span = (s: number) => s >= 86400 ? `${+(s / 86400).toFixed(1)} 天` : s >= 3600 ? `${+(s / 3600).toFixed(1)} 小时` : s >= 60 ? `${+(s / 60).toFixed(1)} 分钟` : `${s} 秒`;
+export { span };
 export const short = (h?: string) => h ? h.slice(0, 8) + '…' + h.slice(-6) : '';
 /** 日期输入框（本地时间）→ 秒 */
 export const toTs = (v: string) => Math.floor(new Date(v).getTime() / 1000);
@@ -69,6 +70,13 @@ export function Toast() {
 export const toast = (m: string) => say(m);
 
 export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password'; value?: any; hint?: string; options?: [string, string][]; optional?: boolean; /** 填完离开输入框后检查，返回要提示的问题 */ check?: (v: string) => string | false; /** 自定义输入控件 */ render?: (v: any, set: (v: any) => void) => ReactNode }
+const UNITS: [string, string][] = [['86400', '天'], ['3600', '小时'], ['60', '分钟'], ['1', '秒']];
+/** 时长输入：数字加单位两个输入框，用 toSeconds 取回秒数 */
+export function spanFields(label: string, seconds: number, hint?: string): FieldDef[] {
+  const unit = UNITS.find(([u]) => seconds % Number(u) === 0)![0];
+  return [{ name: 'n', label, type: 'number', value: String(seconds / Number(unit)), hint }, { name: 'u', label: '单位', type: 'select', value: unit, options: UNITS }];
+}
+export const toSeconds = (v: any) => Math.round(Number(v.n) * Number(v.u));
 export function Field({ f, v, set }: { f: FieldDef; v: any; set: (v: any) => void }) {
   const [left, setLeft] = useState(false), bad = left && v && f.check?.(v);
   if (f.render) return <>{f.render(v, set)}</>;

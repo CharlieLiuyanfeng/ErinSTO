@@ -3,6 +3,7 @@ import { dep, has, nowOnChain, read } from './chain.ts';
 import { events, type Ev } from './indexer.ts';
 import { one, q, type Row } from './db.ts';
 import { open } from './crypto.ts';
+import { reductionNotice } from './settings.ts';
 
 export const ZERO32 = ('0x' + '0'.repeat(64)) as Hex;
 export const ORDER_STATUS = ['none', 'rofr', 'open', 'filled', 'cancelled', 'expired', 'expired_band'] as const;
@@ -21,16 +22,16 @@ export async function walletMap(): Promise<Map<string, Hex>> {
 }
 
 export async function market() {
-  const [state, version, paused, holderCount, maxHolders, supply, now, rofr, halted, bandBps, timing, tokenPaused, currency] = await Promise.all([
+  const [state, version, paused, holderCount, maxHolders, supply, now, rofr, halted, bandBps, timing, tokenPaused, currency, reduceNotice] = await Promise.all([
     read<number>('NavOracle', 'state'), read<bigint>('NavOracle', 'currentVersion'), read<boolean>('ShareExchange', 'tradingPaused'),
     read<bigint>('ShareToken', 'holderCount'), read<bigint>('ShareToken', 'maxHolders'), read<bigint>('ShareToken', 'totalSupply'), nowOnChain(),
     read<[boolean, bigint]>('ShareExchange', 'rofrConfig'), read<boolean>('CashVoucher', 'halted'), read<number>('NavOracle', 'bandBps'),
-    read<[bigint, bigint]>('NavOracle', 'timing'), read<boolean>('ShareToken', 'paused').catch(() => false), read<Hex>('CashVoucher', 'currencyCode')]);
+    read<[bigint, bigint]>('NavOracle', 'timing'), read<boolean>('ShareToken', 'paused').catch(() => false), read<Hex>('CashVoucher', 'currencyCode'), reductionNotice()]);
   const v = version > 0n ? await read('NavOracle', 'getVersion', [version]) : null;
   return {
     navState: Number(state), version: version.toString(), price: v && { navId: v.navId, navPerToken: v.navPerToken, minPrice: v.minPrice, maxPrice: v.maxPrice, bandBps: v.bandBps, startedAt: Number(v.startedAt), expiresAt: Number(v.expiresAt) },
     paused, tokenPaused, halted, holderCount: Number(holderCount), maxHolders: Number(maxHolders), supply, now, bandBps: Number(bandBps),
-    rofr: { enabled: rofr[0], noticePeriod: Number(rofr[1]) }, timing: { notice: Number(timing[0]), validity: Number(timing[1]) },
+    rofr: { enabled: rofr[0], noticePeriod: Number(rofr[1]) }, reduceNotice, timing: { notice: Number(timing[0]), validity: Number(timing[1]) },
     currency: Buffer.from(currency.slice(2), 'hex').toString('ascii').replace(/\0/g, ''),
     tradable: Number(state) === 1 && !paused && !tokenPaused && !halted, chainId: dep.chainId,
   };

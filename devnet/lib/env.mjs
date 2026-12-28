@@ -43,7 +43,7 @@ export const PARAMS = {
   bandBps: 1000,
   noticePeriod: seconds("NOTICE_PERIOD_SECONDS", 10),
   navValidity: seconds("NAV_VALIDITY_SECONDS", 180 * 86400),
-  rofrEnabled: false,
+  rofrEnabled: true,
   rofrNotice: seconds("ROFR_NOTICE_SECONDS", 60),
   caseDelay: 0,
   caseTtl: 30 * 86400,

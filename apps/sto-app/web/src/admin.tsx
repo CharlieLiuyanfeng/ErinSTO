@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AdminCapital } from './capital.tsx';
-import { Act, blocked, Field, Figs, int, Loading, money, mount, nav6, NAV_STATE, pct, PriceScale, Secrets, Shell, short, span, Table, Tag, time, toCents, toLocal, toTs, useData, type FieldDef } from './ui.tsx';
+import { Act, blocked, Field, Figs, int, Loading, money, mount, nav6, NAV_STATE, pct, PriceScale, Secrets, Shell, short, span, Table, Tag, time, toCents, toLocal, toTs, useData, type FieldDef, spanFields, toSeconds } from './ui.tsx';
 
 type M = [string, string];
 const ORDER: Record<string, M> = { rofr: ['优先购买期', 'y'], open: ['开放中', 'k'], filled: ['已成交', ''], cancelled: ['已撤单', ''], expired: ['已到期', ''], expired_band: ['越界失效', 'r'] };
@@ -85,10 +85,11 @@ function Nav({ me }: { me: any }) {
 function Rules({ me }: { me: any }) {
   const d = useData('/admin/nav'); if (!d.data) return <Loading d={d} />;
   const { market: m, bands } = d.data, dir = me.role === 'director', next = bands[0] && Number(bands[0].effectiveAt) > m.now ? bands[0] : null;
-  return <><h1>交易规则</h1><p className="lead">规则改动由董事发起，治理多签签署后执行。改动不影响已经创建的挂单的优先购买规则。</p>
+  return <><h1>交易规则</h1><p className="lead">规则改动由董事发起，除减资公示期外都要治理多签签署后执行。改动不影响已经创建的挂单和已经发起的减资。</p>
     <Table empty="" head={['规则', '当前值', '说明', '']} rows={[
       ['价格浮动区间', `±${m.bandBps / 100}%`, next ? `${time(next.effectiveAt)} 改为 ±${next.newBps / 100}%` : `可设 0.01% 至 30%，公示 ${span(m.timing.notice)}后生效`, dir && <div className="acts"><Act label="提议修改" title="修改价格浮动区间" url="/admin/proposals" fields={[{ name: 'x', label: '浮动比例（%）', type: 'number', value: String(m.bandBps / 100) }]} body={(v) => ({ kind: 'band', bps: Math.round(Number(v.x) * 100) })} done={proposed} /></div>],
-      ['优先购买权', m.rofr.enabled ? '已开启' : '已关闭', `通知期 ${span(m.rofr.noticePeriod)};超额认购按持股比例分配；只影响新挂单`, dir && <div className="acts"><Act label="提议修改" title="修改优先购买权" url="/admin/proposals" fields={[{ name: 'on', label: '开启优先购买权', type: 'check', value: m.rofr.enabled }, { name: 'n', label: '通知期', type: 'number', value: String(m.rofr.noticePeriod % 86400 ? m.rofr.noticePeriod : m.rofr.noticePeriod / 86400) }, { name: 'u', label: '单位', type: 'select', value: m.rofr.noticePeriod % 86400 ? '1' : '86400', options: [['86400', '天'], ['1', '秒（仅测试）']] }]} body={(v) => ({ kind: 'rofr', enabled: v.on, noticeSeconds: Math.round(Number(v.n) * Number(v.u)) })} done={proposed} /></div>],
+      ['优先购买权', m.rofr.enabled ? '已开启' : '已关闭', `通知期 ${span(m.rofr.noticePeriod)};超额认购按持股比例分配；只影响新挂单`, dir && <div className="acts"><Act label="提议修改" title="修改优先购买权" url="/admin/proposals" fields={[{ name: 'on', label: '开启优先购买权', type: 'check', value: m.rofr.enabled }, ...spanFields('通知期', m.rofr.noticePeriod, '最长 30 天，正式使用建议 30 天。测试时可以设成几分钟')]} body={(v) => ({ kind: 'rofr', enabled: v.on, noticeSeconds: toSeconds(v) })} done={proposed} /></div>],
+      ['减资公示期', span(m.reduceNotice), '公示期满才能提交多签；只影响之后发起的减资', dir && <div className="acts"><Act label="修改" title="修改减资公示期" url="/admin/capital/notice" note="修改立即生效并留下操作记录，不需要多签。已经发起的减资仍按发起时的公示期。" fields={spanFields('公示期', m.reduceNotice, '最长 365 天，正式使用建议不少于 45 天。测试时可以设成几分钟')} body={(v) => ({ seconds: toSeconds(v) })} done="减资公示期已修改" /></div>],
       ['股东人数上限', `${m.maxHolders} 人`, `当前 ${m.holderCount} 人；绝对上限 50 写死在合约里`, dir && <div className="acts"><Act label="提议修改" title="修改股东人数上限" url="/admin/proposals" fields={[{ name: 'max', label: '人数上限', type: 'number', value: String(m.maxHolders), hint: `${m.holderCount} 至 50 之间` }]} body={(v) => ({ kind: 'cap', max: v.max })} done={proposed} /></div>],
       ['交易状态', m.paused ? <Tag c="r">已暂停</Tag> : <Tag c="k">开放</Tag>, '合规官可暂停，恢复须治理多签', <div className="acts">{me.role === 'compliance' && !m.paused && <Act kind="danger" label="暂停交易" title="暂停全部交易" url="/admin/trading/pause" note="暂停期间仍可撤单和领取分红。" fields={[{ name: 'reason', label: '暂停原因' }]} done="交易已暂停" />}{dir && m.paused && <Act label="提议恢复" title="恢复交易" url="/admin/proposals" body={() => ({ kind: 'resumeTrading' })} done={proposed} />}</div>],
       ['资金结算', m.halted ? <Tag c="r">已暂停</Tag> : <Tag c="k">正常</Tag>, '对账发现凭证多于托管余额时自动暂停', dir && m.halted && <div className="acts"><Act label="提议恢复" title="恢复资金结算" url="/admin/proposals" body={() => ({ kind: 'resumeCash' })} done={proposed} /></div>],
