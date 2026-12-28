@@ -6,6 +6,7 @@ import { audit, one, q } from './db.ts';
 import { open, randomHex32, saltedHash, seal } from './crypto.ts';
 import { fail } from './errors.ts';
 import { company } from './init.ts';
+import { CREDIT_CODE_BAD, idLabel, normId, validCreditCode } from '../shared/roster.ts';
 import { inviteCount, portalActions, reductionNotices, respond } from './corporate.ts';
 import { cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, reserve, trades, withdrawals, ZERO32, type Person } from './views.ts';
 
@@ -128,8 +129,9 @@ export function portalRoutes(app: FastifyInstance) {
 
   post('/application', async (u, b) => {
     const kind = b.kind === 'corporate' ? 'corporate' : 'natural';
-    const pii = { name: str(b.name, kind === 'corporate' ? '企业全称' : '姓名', 100), idNumber: str(b.idNumber, '证件号码', 60), contact: str(b.contact, '联系方式', 100),
+    const pii = { name: str(b.name, kind === 'corporate' ? '企业全称' : '姓名', 100), idNumber: str(b.idNumber, idLabel(kind), 60), contact: str(b.contact, '联系方式', 100),
       ...(kind === 'corporate' ? { beneficialOwner: str(b.beneficialOwner, '实际控制人', 200) } : {}) };
+    if (kind === 'corporate' && !validCreditCode(pii.idNumber = normId(pii.idNumber))) fail(CREDIT_CODE_BAD);
     if (b.noProxy !== true) fail('请确认不存在未披露的代持');
     const old = await one('SELECT id,status FROM investors WHERE user_id=$1', [u.id]);
     if (old && old.status !== 'rejected') fail('申请已提交，请等待审核', 'EXISTS', 409);

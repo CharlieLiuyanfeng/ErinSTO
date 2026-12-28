@@ -18,6 +18,10 @@ export function validCreditCode(code: string): boolean {
   return /^[0-9A-HJ-NPQRTUWXY]{18}$/.test(code) && abc[(31 - (w.reduce((s, x, i) => s + x * abc.indexOf(code[i]), 0) % 31)) % 31] === code[17];
 }
 
+/** 证件号码一栏的名称：企业用统一社会信用代码 */
+export const idLabel = (kind: string) => kind === 'corporate' ? '统一社会信用代码' : '证件号码';
+export const CREDIT_CODE_BAD = '统一社会信用代码不正确，请核对 18 位代码';
+
 /** 股数加千位分隔，用于提示文字 */
 export const grouped = (n: bigint | string) => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
 
