@@ -256,6 +256,16 @@ await test('限制资格:与冻结一样须审计机构复核,恢复正常立即
   await review(c.caseId); assert.equal(await status(), 2); await refused(sell(h4, '1', plainPrice((await market()).price.minPrice)), 'TransferRejected');
   await comp.post(`/admin/investors/${inv.id}/status`, { status: '1' }); assert.equal(await status(), 1);
 });
+await test('KYC:延长立即生效,提前到期日须审计机构复核', async () => {
+  const inv = await investor('示例股东04'), ev = await comp.doc('KYC.txt', '虚构'), url = `/admin/investors/${inv.id}/kyc`, expiry = async () => (await investor('示例股东04')).kycExpiry;
+  const t = (await market()).now + 90 * 86400; assert.equal(await expiry(), 0);
+  await refused(comp.post(url, { kycExpiry: t }), 'BAD_REQUEST'); // 原来不过期,设到期日就是提前,须附依据
+  const c = await comp.post(url, { kycExpiry: t, evidenceHash: ev }); assert.equal(await expiry(), 0);
+  const r = (await aud.get('/admin/cases')).reviews.find((x: any) => x.id === c.caseId); assert.match(r.scope, /KYC 到期日提前至/); assert.match(r.name, /示例股东04/);
+  await review(c.caseId); assert.equal(await expiry(), t);
+  const x = await comp.post(url, { kycExpiry: t + 86400 }); assert.equal(x.caseId, undefined); assert.equal(await expiry(), t + 86400);
+  await comp.post(url, {}); assert.equal(await expiry(), 0);
+});
 await test('质押:登记后不能挂单,解除后恢复', async () => {
   const inv = await investor('示例股东02'), ev = await comp.doc('质押.txt', '虚构'), b = await pos(h2);
   const c = await comp.post('/admin/cases', { kind: 'pledge', investor: inv.id, amount: '500', pledgee: '示例银行', evidenceHash: ev }); await govern({ kind: 'case', caseId: c.caseId }, comp);

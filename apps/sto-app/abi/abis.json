@@ -1581,6 +1581,40 @@
    "stateMutability": "nonpayable"
   },
   {
+   "inputs": [
+    {
+     "internalType": "bytes32",
+     "name": "investorId",
+     "type": "bytes32"
+    },
+    {
+     "internalType": "uint64",
+     "name": "kycExpiry",
+     "type": "uint64"
+    },
+    {
+     "internalType": "bytes32",
+     "name": "kycHash",
+     "type": "bytes32"
+    },
+    {
+     "internalType": "bytes32",
+     "name": "evidenceHash",
+     "type": "bytes32"
+    }
+   ],
+   "name": "proposeShortenKyc",
+   "outputs": [
+    {
+     "internalType": "bytes32",
+     "name": "",
+     "type": "bytes32"
+    }
+   ],
+   "stateMutability": "nonpayable",
+   "type": "function"
+  },
+  {
    "type": "function",
    "name": "proposeUnfreeze",
    "inputs": [
@@ -3177,6 +3211,11 @@
    "stateMutability": "nonpayable"
   },
   {
+   "inputs": [],
+   "name": "LengthMismatch",
+   "type": "error"
+  },
+  {
    "type": "function",
    "name": "actionCount",
    "inputs": [],
@@ -3339,32 +3378,37 @@
    "stateMutability": "view"
   },
   {
-   "type": "function",
-   "name": "issueForCash",
    "inputs": [
     {
+     "internalType": "address[]",
      "name": "wallets",
-     "type": "address[]",
-     "internalType": "address[]"
+     "type": "address[]"
     },
     {
+     "internalType": "uint256[]",
      "name": "amounts",
-     "type": "uint256[]",
-     "internalType": "uint256[]"
+     "type": "uint256[]"
     },
     {
+     "internalType": "uint256",
      "name": "price",
-     "type": "uint256",
-     "internalType": "uint256"
+     "type": "uint256"
     },
     {
+     "internalType": "bytes32",
      "name": "resolutionHash",
-     "type": "bytes32",
-     "internalType": "bytes32"
+     "type": "bytes32"
+    },
+    {
+     "internalType": "bytes[]",
+     "name": "subscriberConsents",
+     "type": "bytes[]"
     }
    ],
+   "name": "issueForCash",
    "outputs": [],
-   "stateMutability": "nonpayable"
+   "stateMutability": "nonpayable",
+   "type": "function"
   },
   {
    "type": "function",
@@ -3718,6 +3762,40 @@
    "type": "error",
    "name": "ZeroValue",
    "inputs": []
+  },
+  {
+   "inputs": [
+    {
+     "internalType": "address",
+     "name": "wallet",
+     "type": "address"
+    },
+    {
+     "internalType": "uint256",
+     "name": "amount",
+     "type": "uint256"
+    },
+    {
+     "internalType": "uint256",
+     "name": "price",
+     "type": "uint256"
+    },
+    {
+     "internalType": "bytes32",
+     "name": "resolutionHash",
+     "type": "bytes32"
+    }
+   ],
+   "name": "subscriptionDigest",
+   "outputs": [
+    {
+     "internalType": "bytes32",
+     "name": "",
+     "type": "bytes32"
+    }
+   ],
+   "stateMutability": "view",
+   "type": "function"
   }
  ],
  "DividendDistributor": [
@@ -4537,6 +4615,27 @@
    "stateMutability": "nonpayable"
   },
   {
+   "inputs": [
+    {
+     "internalType": "bytes32",
+     "name": "investorId",
+     "type": "bytes32"
+    },
+    {
+     "internalType": "uint64",
+     "name": "current",
+     "type": "uint64"
+    },
+    {
+     "internalType": "uint64",
+     "name": "requested",
+     "type": "uint64"
+    }
+   ],
+   "name": "KycExpiryShortened",
+   "type": "error"
+  },
+  {
    "type": "function",
    "name": "MAX_WALLETS",
    "inputs": [],
@@ -4865,6 +4964,53 @@
    ],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "inputs": [
+    {
+     "internalType": "bytes32",
+     "name": "investorId",
+     "type": "bytes32"
+    },
+    {
+     "internalType": "uint64",
+     "name": "kycExpiry",
+     "type": "uint64"
+    },
+    {
+     "internalType": "bytes32",
+     "name": "kycHash",
+     "type": "bytes32"
+    }
+   ],
+   "name": "shortenKyc",
+   "outputs": [],
+   "stateMutability": "nonpayable",
+   "type": "function"
+  },
+  {
+   "inputs": [
+    {
+     "internalType": "bytes32",
+     "name": "investorId",
+     "type": "bytes32"
+    },
+    {
+     "internalType": "uint64",
+     "name": "kycExpiry",
+     "type": "uint64"
+    }
+   ],
+   "name": "shortensKyc",
+   "outputs": [
+    {
+     "internalType": "bool",
+     "name": "",
+     "type": "bool"
+    }
+   ],
+   "stateMutability": "view",
+   "type": "function"
   },
   {
    "type": "function",
