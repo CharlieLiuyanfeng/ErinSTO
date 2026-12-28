@@ -12,7 +12,7 @@ library StoRoles {
     uint64 internal constant TREASURER = 5;
     uint64 internal constant TREASURY_REVIEWER = 6;
     uint64 internal constant RECONCILER = 7;
-    /// @dev 合规官与治理都持有:暂停、驳回案件
+    /// @dev 合规官与治理都持有:暂停交易、驳回案件
     uint64 internal constant GUARDIAN = 8;
     /// @dev 治理持有,执行延时 48 小时
     uint64 internal constant UPGRADER = 9;

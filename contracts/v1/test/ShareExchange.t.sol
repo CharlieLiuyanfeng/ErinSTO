@@ -116,6 +116,117 @@ contract ShareExchangeTest is Market {
         _order(1, 1, PAR);
     }
 
+    /// 暂停期间通知期和有效期停止计时:恢复后仍有完整的剩余时间认购,暂停过久也不会使认购落空
+    function test_pauseStopsTheClock() public {
+        _enableRofr();
+        vm.prank(w(1));
+        uint256 o = exchange.createOrder(100, PAR, 0, 1 days, false);
+        skip(6 days);
+        vm.prank(w(2));
+        exchange.subscribeRofr(o, 60);
+        _pause();
+        skip(4 days);
+        _pause(); // 重复暂停不重新计时
+        skip(4 days);
+        assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Rofr));
+        assertEq(exchange.getOrder(o).rofrEndsAt, block.timestamp + 1 days);
+        _resume();
+        _resume();
+        vm.expectRevert(abi.encodeWithSelector(IShareExchange.RofrNotEnded.selector, o));
+        exchange.allocateRofr(o);
+        vm.prank(w(3));
+        exchange.subscribeRofr(o, 40); // 暂停前还没表态的人
+        skip(1 days);
+        exchange.allocateRofr(o);
+        assertEq(token.balanceOf(w(2)), 1060);
+        assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Filled));
+    }
+
+    /// 通知期已满才暂停的,恢复后不会重新开放认购
+    function test_pauseAfterNoticeDoesNotReopenIt() public {
+        _enableRofr();
+        uint256 o = _order(1, 100, PAR);
+        skip(7 days);
+        _pause();
+        skip(3 days);
+        _resume();
+        vm.expectPartialRevert(IShareExchange.OrderNotActive.selector);
+        vm.prank(w(2));
+        exchange.subscribeRofr(o, 1);
+        exchange.allocateRofr(o);
+        assertEq(exchange.getOrder(o).expiresAt, block.timestamp + 30 days);
+    }
+
+    /// 最多顺延 30 天,之后照常到期并退回认购款
+    function test_pauseExtensionIsCapped() public {
+        _enableRofr();
+        vm.prank(w(1));
+        uint256 o = exchange.createOrder(100, PAR, 0, 1 days, false);
+        uint256 cash = voucher.availableOf(id(2));
+        vm.prank(w(2));
+        exchange.subscribeRofr(o, 100);
+        _pause();
+        skip(38 days - 1);
+        vm.expectRevert(abi.encodeWithSelector(IShareExchange.OrderStillValid.selector, o));
+        exchange.closeInvalidOrders(_ids(o));
+        skip(1);
+        exchange.closeInvalidOrders(_ids(o));
+        assertEq(voucher.availableOf(id(2)), cash);
+        assertEq(token.availableOf(w(1)), 1000);
+    }
+
+    /// 提前结束通知期后重新起算,之前的暂停不重复顺延;新挂单不受以往暂停影响
+    function test_pauseNotCountedTwice() public {
+        _open(2);
+        _enableRofr();
+        _pause();
+        skip(5 days);
+        _resume();
+        vm.prank(w(1));
+        uint256 o = exchange.createOrder(100, PAR, 0, 10 days, false);
+        assertEq(exchange.getOrder(o).rofrEndsAt, block.timestamp + 7 days);
+        _pause();
+        skip(2 days);
+        _resume();
+        vm.prank(w(2));
+        exchange.subscribeRofr(o, 0);
+        exchange.allocateRofr(o);
+        assertEq(exchange.getOrder(o).expiresAt, block.timestamp + 10 days);
+        skip(10 days);
+        assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Expired));
+    }
+
+    function testFuzz_pauseKeepsRemainingTime(uint256 before, uint256 first, uint256 gap, uint256 second) public {
+        uint256 o = _order(1, 1, PAR); // 有效期 30 天
+        (before, gap) = (bound(before, 0, 14 days), bound(gap, 0, 14 days));
+        (first, second) = (bound(first, 0, 40 days), bound(second, 0, 40 days));
+        skip(before);
+        _pause();
+        skip(first);
+        _resume();
+        skip(gap);
+        _pause();
+        skip(second);
+        bool expected = before + first + gap + second < 30 days + _min(first + second, 30 days);
+        assertEq(exchange.orderStatus(o) == IShareExchange.OrderStatus.Open, expected);
+        _resume();
+        assertEq(exchange.orderStatus(o) == IShareExchange.OrderStatus.Open, expected);
+    }
+
+    function _min(uint256 a, uint256 b) private pure returns (uint256) {
+        return a < b ? a : b;
+    }
+
+    function _pause() private {
+        vm.prank(p.compliance);
+        exchange.pauseTrading();
+    }
+
+    function _resume() private {
+        vm.prank(p.governance);
+        exchange.resumeTrading();
+    }
+
     function test_TC_S07_reentrancy() public {
         EvilSettlement evil = new EvilSettlement();
         uint256 safe = _order(1, 1, PAR);
