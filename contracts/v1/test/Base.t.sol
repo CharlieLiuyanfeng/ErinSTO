@@ -155,6 +155,17 @@ abstract contract Base is Test {
         _review(cases.proposeRestrictStatus(id(i), status, WHY));
     }
 
+    function _shortenKyc(uint256 i, uint64 expiry) internal {
+        vm.prank(p.compliance);
+        _review(cases.proposeShortenKyc(id(i), expiry, WHY, WHY));
+    }
+
+    /// @dev 认购人对增资条件的签名
+    function _subscription(uint256 i, uint256 amount, uint256 price, bytes32 why) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(100_000 + i, corporate.subscriptionDigest(w(i), amount, price, why));
+        return abi.encodePacked(r, s, v);
+    }
+
     // ---- NAV
 
     function _report(uint256 total) internal view returns (INavOracle.NavReport memory r) {

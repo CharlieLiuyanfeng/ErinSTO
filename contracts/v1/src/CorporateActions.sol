@@ -19,6 +19,9 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
     bytes32 private constant BUYBACK_TYPEHASH =
         keccak256("Buyback(address wallet,uint256 amount,uint256 price,bytes32 resolutionHash)");
 
+    bytes32 private constant SUBSCRIPTION_TYPEHASH =
+        keccak256("Subscription(address wallet,uint256 amount,uint256 price,bytes32 resolutionHash)");
+
     IIdentityRegistry public immutable registry;
     IShareToken public immutable shareToken;
     INavOracle public immutable oracle;
@@ -47,18 +50,25 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         exchange = exchange_;
     }
 
-    function issueForCash(address[] calldata wallets, uint256[] calldata amounts, uint256 price, bytes32 resolutionHash)
-        external
-        restricted
-        nonReentrant
-    {
+    /// @dev 从认购人账户扣款,所以每一笔都须有本人签名,治理不能代为认购
+    function issueForCash(
+        address[] calldata wallets,
+        uint256[] calldata amounts,
+        uint256 price,
+        bytes32 resolutionHash,
+        bytes[] calldata subscriberConsents
+    ) external restricted nonReentrant {
         _begin(resolutionHash);
+        if (wallets.length != amounts.length || wallets.length != subscriberConsents.length) revert LengthMismatch();
         uint256 supplyBefore = shareToken.totalSupply();
         bytes32 company = settlement.companyAccount();
         for (uint256 i; i < wallets.length; ++i) {
+            _useConsent(
+                wallets[i], subscriptionDigest(wallets[i], amounts[i], price, resolutionHash), subscriberConsents[i]
+            );
             settlement.pay(registry.investorIdOf(wallets[i]), company, amounts[i] * price, resolutionHash);
         }
-        shareToken.issue(wallets, amounts, resolutionHash); // 长度、白名单与人数在此校验
+        shareToken.issue(wallets, amounts, resolutionHash); // 白名单与人数在此校验
         uint256 shares = shareToken.totalSupply() - supplyBefore;
         emit CapitalIncreased(resolutionHash, shares, shares * price);
         _adjust(INavOracle.AdjustmentKind.Issue, shares * price);
@@ -77,10 +87,7 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         if (amount >= shareToken.totalSupply()) revert InvalidSupply();
         bytes32 investorId = registry.investorIdOf(wallet);
         if (!registry.canSend(wallet) || shareToken.isInvestorFrozen(investorId)) revert SellerNotEligible(wallet);
-        bytes32 digest = buybackDigest(wallet, amount, price, resolutionHash);
-        if (_consentUsed[digest]) revert ConsentAlreadyUsed(digest);
-        if (!SignatureChecker.isValidSignatureNow(wallet, digest, sellerConsent)) revert InvalidConsent();
-        _consentUsed[digest] = true;
+        _useConsent(wallet, buybackDigest(wallet, amount, price, resolutionHash), sellerConsent);
         emit SharesBoughtBack(resolutionHash, wallet, amount, price);
 
         settlement.pay(settlement.companyAccount(), investorId, amount * price, resolutionHash);
@@ -140,6 +147,14 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         _adjust(INavOracle.AdjustmentKind.Split, factor);
     }
 
+    function subscriptionDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionHash)
+        public
+        view
+        returns (bytes32)
+    {
+        return _hashTypedDataV4(keccak256(abi.encode(SUBSCRIPTION_TYPEHASH, wallet, amount, price, resolutionHash)));
+    }
+
     function buybackDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionHash)
         public
         view
@@ -153,6 +168,13 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
     function _begin(bytes32 resolutionHash) private {
         if (resolutionHash == bytes32(0)) revert ZeroValue();
         oracle.sync();
+    }
+
+    /// @dev 核对本人签名并作废,同一份同意书只能用一次
+    function _useConsent(address wallet, bytes32 digest, bytes calldata consent) private {
+        if (_consentUsed[digest]) revert ConsentAlreadyUsed(digest);
+        if (!SignatureChecker.isValidSignatureNow(wallet, digest, consent)) revert InvalidConsent();
+        _consentUsed[digest] = true;
     }
 
     function _cancelAllOrders() private returns (bytes32[] memory ids) {

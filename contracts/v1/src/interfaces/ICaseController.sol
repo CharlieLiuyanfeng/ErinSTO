@@ -15,7 +15,8 @@ interface ICaseController {
         Pledge,
         ReleasePledge,
         Freeze,
-        RestrictStatus
+        RestrictStatus,
+        ShortenKyc
     }
     enum CaseStatus {
         None,
@@ -66,6 +67,10 @@ interface ICaseController {
         returns (bytes32 caseId);
     /// @dev COMPLIANCE。暂停资格、转遗产账户、移出白名单同样会限制股东处分股权,与冻结走同一流程
     function proposeRestrictStatus(bytes32 investorId, IIdentityRegistry.InvestorStatus status, bytes32 evidenceHash)
+        external
+        returns (bytes32 caseId);
+    /// @dev COMPLIANCE。提前 KYC 到期日会使股东不能买入和优先认购,与限制资格走同一流程
+    function proposeShortenKyc(bytes32 investorId, uint64 kycExpiry, bytes32 kycHash, bytes32 evidenceHash)
         external
         returns (bytes32 caseId);
     /// @dev AUDITOR。批准后立即生效;冻结时先撤销其全部挂单

@@ -157,8 +157,7 @@ contract ShareTokenTest is Market {
     }
 
     function test_TC_H20_expiredKycCanSellNotBuy() public {
-        vm.prank(p.compliance);
-        registry.updateKyc(id(1), uint64(block.timestamp), WHY);
+        _shortenKyc(1, uint64(block.timestamp));
         _fill(2, _order(1, 10, PAR), 10);
         uint256 o = _order(2, 10, PAR);
         _expectReject(IShareToken.TransferCode.ReceiverNotEligible, w(2), w(1), 10);

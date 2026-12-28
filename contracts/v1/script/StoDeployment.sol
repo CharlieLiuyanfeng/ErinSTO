@@ -126,7 +126,12 @@ library StoDeployment {
             StoRoles.COMPLIANCE,
             _two(IdentityRegistry.registerInvestor.selector, IdentityRegistry.updateKyc.selector)
         );
-        _allow(m, t, StoRoles.CASE_EXECUTOR, _one(IdentityRegistry.setInvestorStatus.selector));
+        _allow(
+            m,
+            t,
+            StoRoles.CASE_EXECUTOR,
+            _two(IdentityRegistry.setInvestorStatus.selector, IdentityRegistry.shortenKyc.selector)
+        );
         _allow(
             m,
             t,
@@ -246,6 +251,7 @@ library StoDeployment {
                 CaseController.restoreStatus.selector
             )
         );
+        _allow(m, t, StoRoles.COMPLIANCE, _one(CaseController.proposeShortenKyc.selector));
         _allow(
             m, t, StoRoles.AUDITOR, _two(CaseController.approveReview.selector, CaseController.rejectReview.selector)
         );

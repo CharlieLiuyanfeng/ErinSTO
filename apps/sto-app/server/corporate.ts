@@ -1,6 +1,6 @@
 import type { Hex } from 'viem';
 import { getAddress } from 'viem';
-import { addr, encode, nowOnChain, read, signerOf } from './chain.ts';
+import { encode, nowOnChain, read, signerOf } from './chain.ts';
 import { audit, one, q, tx, type Row } from './db.ts';
 import { AppError, fail } from './errors.ts';
 import { propose } from './gov.ts';
@@ -12,7 +12,7 @@ import { span } from '../shared/duration.ts';
 /**
  * 增资、回购、减资。
  * 合约只允许治理多签执行，付款、股本变化和净值重算在同一笔交易内完成。
- * 增资从认购人账户扣款，合约不核对认购人是否同意，所以这里必须先取得本人签名确认，提案只能由已确认的记录生成。
+ * 增资从认购人账户扣款，合约逐一核对认购人对股数、价格和决议的签名，没有本人签名不能扣款。
  * 减资发起后先公示，公示期满才能提交多签。时长在发起时定下，之后改设置不影响已发起的减资。
  */
 export type Kind = 'issue' | 'buyback' | 'reduce';
@@ -81,8 +81,7 @@ export async function respond(userId: number, p: Person, id: number, b: { accept
     } else {
       const cash = await read<bigint>('CashVoucher', 'availableOf', [p.investorId]), need = shares * price;
       if (cash < need) fail(`可用资金不足：需要 ${yuan(need)} 元，可用 ${yuan(cash)} 元。请先入金`, 'InsufficientFunds', 409);
-      const message = `认购确认\n事项 ${id}\n决议 ${a.resolution_hash}\n合约 ${addr('CorporateActions')}\n股数 ${shares}\n单价(分) ${price}`;
-      consent = JSON.stringify({ message, signature: await acct.signMessage({ message }) });
+      consent = await acct.sign({ hash: await read<Hex>('CorporateActions', 'subscriptionDigest', [wallet, shares, price, a.resolution_hash]) });
     }
   }
   // 与提交多签互斥：只有事项仍在征询中才写入
@@ -135,9 +134,10 @@ async function callOf(a: Row): Promise<Call> {
     await needCompany(shares * price);
     return { fn: 'buyback', args: [wallets[0], shares, price, hash, i.consent], title: `回购「${a.name}」：向 ${p.memberNo} ${p.pii.name} 回购 ${shares} 枚，单价 ${yuan(price)} 元，共付 ${yuan(shares * price)} 元，回购后注销`, lines: [], rows: [] };
   }
+  yes.forEach(({ i, p }, n) => { if (getAddress(i.wallet) !== wallets[n]) fail(`${p.memberNo} 确认认购之后更换了钱包，原签名不能用。答复截止前可请其重新确认，否则请取消后重新发起`, 'STALE_CONSENT', 409); });
   await Promise.all(yes.map(async ({ p, shares }) => { const c = await read<bigint>('CashVoucher', 'availableOf', [p.investorId]); if (c < shares * price) fail(`${p.memberNo} 的可用资金不足：需要 ${yuan(shares * price)} 元，现有 ${yuan(c)} 元`, 'InsufficientFunds', 409); }));
   const total = yes.reduce((s, x) => s + x.shares, 0n);
-  return { fn: 'issueForCash', args: [wallets, yes.map((x) => x.shares), price, hash], title: `增资「${a.name}」：向 ${yes.length} 人发行 ${total} 枚，单价 ${yuan(price)} 元，共收 ${yuan(total * price)} 元`,
+  return { fn: 'issueForCash', args: [wallets, yes.map((x) => x.shares), price, hash, yes.map((x) => x.i.consent)], title: `增资「${a.name}」：向 ${yes.length} 人发行 ${total} 枚，单价 ${yuan(price)} 元，共收 ${yuan(total * price)} 元`,
     lines: yes.map((x) => `${x.p.memberNo} ${x.p.pii.name}：认购 ${x.shares} 枚，付 ${yuan(x.shares * price)} 元`), rows: [] };
 }
 

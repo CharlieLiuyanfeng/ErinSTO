@@ -9,7 +9,7 @@ import {IShareExchange} from "./interfaces/IShareExchange.sol";
 import {IShareToken} from "./interfaces/IShareToken.sol";
 
 /// @title 案件控制器(不可升级,未经审计)
-/// @notice 权限边界:任何人都不能单独冻结。冻结和限制资格须合规官提交、审计方复核,复核通过前不影响股东;
+/// @notice 权限边界:任何人都不能单独冻结。冻结、限制资格和缩短 KYC 有效期须合规官提交、审计方复核,复核通过前不影响股东;
 ///         解冻、绑定或更换钱包、特殊划转、质押都须合规官发起、治理执行。提交人和批准人不能是同一账户。
 contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
     IIdentityRegistry public immutable registry;
@@ -64,12 +64,26 @@ contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
         return _propose(CaseKind.RestrictStatus, evidenceHash, abi.encode(investorId, status));
     }
 
+    function proposeShortenKyc(bytes32 investorId, uint64 kycExpiry, bytes32 kycHash, bytes32 evidenceHash)
+        external
+        restricted
+        returns (bytes32)
+    {
+        _requireInvestor(investorId);
+        if (kycHash == bytes32(0) || !registry.shortensKyc(investorId, kycExpiry)) revert InvalidCase();
+        return _propose(CaseKind.ShortenKyc, evidenceHash, abi.encode(investorId, kycExpiry, kycHash));
+    }
+
     function approveReview(bytes32 caseId) external restricted nonReentrant {
         Case storage c = _cases[caseId];
         if (!_needsAuditor(c.kind)) revert WrongApprover(caseId);
         _markExecuted(caseId, c);
         if (c.kind == CaseKind.Freeze) {
             _freeze(caseId, c.payload);
+        } else if (c.kind == CaseKind.ShortenKyc) {
+            (bytes32 investorId, uint64 kycExpiry, bytes32 kycHash) = abi.decode(c.payload, (bytes32, uint64, bytes32));
+            if (!registry.shortensKyc(investorId, kycExpiry)) revert InvalidCase(); // 提交后有效期可能已变
+            registry.shortenKyc(investorId, kycExpiry, kycHash);
         } else {
             (bytes32 investorId, IIdentityRegistry.InvestorStatus status) =
                 abi.decode(c.payload, (bytes32, IIdentityRegistry.InvestorStatus));
@@ -249,7 +263,7 @@ contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
     }
 
     function _needsAuditor(CaseKind kind) private pure returns (bool) {
-        return kind == CaseKind.Freeze || kind == CaseKind.RestrictStatus;
+        return kind == CaseKind.Freeze || kind == CaseKind.RestrictStatus || kind == CaseKind.ShortenKyc;
     }
 
     function _markExecuted(bytes32 caseId, Case storage c) private {
