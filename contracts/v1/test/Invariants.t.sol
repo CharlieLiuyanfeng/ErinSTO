@@ -19,6 +19,7 @@ contract Handler is Base {
     bool public panicked;
     bool public illegalTrade;
     bool public frozenTraded;
+    bool public frozeWithoutReview;
     bool public cashLeak;
     mapping(uint256 orderId => bool) public wasOut;
     mapping(bytes32 action => uint256) public hits;
@@ -341,16 +342,22 @@ contract Handler is Base {
 
     // ---- 案件
 
+    /// @dev 多数提交随即复核,其余留在待处理列表,由 decide 在其他操作之后再处理
     function freeze(uint256 a, uint256 amount) external {
-        if (amount % 3 == 0) {
-            bytes32 investor = id(1 + a % PEOPLE);
-            _run("freeze", p.compliance, address(cases), abi.encodeCall(cases.freezeInvestor, (investor, WHY)), false);
-        } else {
-            address wallet = _holderWallet(a);
-            amount = bound(amount, 1, token.balanceOf(wallet) + 1);
-            bytes memory data = abi.encodeCall(cases.freezeAmount, (wallet, amount, WHY));
-            _run("freezeAmount", p.compliance, address(cases), data, false);
+        bool whole = amount % 3 == 0;
+        address wallet = _holderWallet(a);
+        bytes32 investor = whole ? id(1 + a % PEOPLE) : registry.investorIdOf(wallet);
+        amount = whole ? 0 : bound(amount, 1, token.balanceOf(wallet) + 1);
+        bool frozen = token.isInvestorFrozen(investor);
+        uint256 available = token.availableOf(wallet);
+        bytes memory data = abi.encodeCall(cases.proposeFreeze, (investor, whole ? address(0) : wallet, amount, WHY));
+        (bool ok, bytes memory ret) = _run("proposeFreeze", p.compliance, address(cases), data, false);
+        if (token.isInvestorFrozen(investor) != frozen || token.availableOf(wallet) != available) {
+            frozeWithoutReview = true;
         }
+        if (!ok) return;
+        _pendingCases.push(abi.decode(ret, (bytes32)));
+        if (a % 4 != 0) decide(_pendingCases.length - 1, 0);
     }
 
     function propose(uint256 kind, uint256 a, uint256 b, uint256 amount) external {
@@ -411,6 +418,11 @@ contract Handler is Base {
             return;
         }
         ICaseController.CaseKind kind = cases.getCase(caseId).kind;
+        if (kind == ICaseController.CaseKind.Freeze) {
+            bytes memory review = abi.encodeCall(cases.approveReview, (caseId));
+            _run("freeze", c.auditor, address(cases), review, false);
+            return;
+        }
         (bool ok,) = _run("execute", p.governance, address(cases), abi.encodeCall(cases.executeCase, (caseId)), false);
         if (ok) ++hits[keccak256(abi.encode("kind", kind))];
     }
@@ -604,11 +616,12 @@ contract InvariantsTest is Test {
     function invariant_tradesLegal_noPanic() public view {
         assertFalse(h.illegalTrade());
         assertFalse(h.frozenTraded());
+        assertFalse(h.frozeWithoutReview());
         assertFalse(h.panicked());
     }
 
     function afterInvariant() public {
-        string[16] memory names = [
+        string[18] memory names = [
             "create",
             "fill",
             "capRejected",
@@ -624,7 +637,9 @@ contract InvariantsTest is Test {
             "claim",
             "execute",
             "buyback",
-            "reduce"
+            "reduce",
+            "proposeFreeze",
+            "freeze"
         ];
         string memory line;
         for (uint256 i; i < names.length; ++i) {

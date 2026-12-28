@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
-import { decodeEventLog, encodeAbiParameters, getAddress, keccak256, zeroAddress, type Hex } from 'viem';
+import { decodeAbiParameters, decodeEventLog, encodeAbiParameters, getAddress, keccak256, zeroAddress, type Hex } from 'viem';
 import { action, need, newWallet, str, ROLES, type ActionOpts, type Role, type User } from './auth.ts';
-import { abiOf, has, pub, read, send, signerOf } from './chain.ts';
+import { abiOf, addr, encode, has, pub, read, send, signerOf } from './chain.ts';
 import { audit, getMeta, one, q } from './db.ts';
 import { fileHash, normName, open, saltedHash, seal, sealBytes } from './crypto.ts';
 import { checkGenesis, genesisLines, requireGenesis } from './init.ts';
@@ -48,10 +48,11 @@ export function adminRoutes(app: FastifyInstance) {
       q('SELECT status, count(*)::int n FROM nav_reports GROUP BY 1'), distributions(), q("SELECT count(*)::int n FROM wallet_requests WHERE status='requested'"), readyCount()]);
     const nav = (s: string) => navs.find((r) => r.status === s)?.n ?? 0, d = (s: string) => dep_.filter((r) => r.status === s).reduce((a, r) => a + r.n, 0);
     const pend = wds.filter((w) => w.status === 'pending');
+    const toReview = u.role === 'auditor' ? (await reviews()).filter((x) => x.status === 'proposed').length : 0;
     const all: [Role, number, string, string][] = [
       ['compliance', inv[0].n, '份准入申请待审核', 'investors'], ['compliance', wr[0].n, '份换钱包申请待处理', 'cases'], ['treasurer', d('declared'), '笔入金待核对到账', 'cash'], ['treasurer', d('rejected'), '笔入金被驳回，待重新录入或退回', 'cash'],
       ['treasury_reviewer', d('proposed'), '笔入金待复核', 'cash'], ['treasurer', pend.filter((w) => !w.paid).length, '笔出金待付款', 'cash'], ['treasury_reviewer', pend.filter((w) => w.paid).length, '笔出金待核对', 'cash'],
-      ['auditor', nav('draft'), '份净值报告待审计机构签名', 'nav'], ['nav_submitter', nav('signed'), '份净值报告待提交上链', 'nav'], ['nav_reviewer', nav('submitted'), '份净值待复核', 'nav'],
+      ['auditor', toReview, '份冻结或限制资格的申请待复核', 'cases'], ['auditor', nav('draft'), '份净值报告待审计机构签名', 'nav'], ['nav_submitter', nav('signed'), '份净值报告待提交上链', 'nav'], ['nav_reviewer', nav('submitted'), '份净值待复核', 'nav'],
       ['director', props.length, '份提案待你签署', 'governance'], ['director', ready, '项股本变动可以提交多签', 'capital'], ['treasurer', ds.filter((x) => x.status === 'finalized').length, '次分红待注资', 'dividends']];
     return { market: m, todos: all.filter((t) => t[0] === u.role && t[1] > 0).map(([, n, text, page]) => ({ n, text, page })), recentTrades: (await named(await trades())).slice(0, 5),
       vouchers: await read<bigint>('CashVoucher', 'totalVouchers'), lastReconciledAt: Number(await read<bigint>('CashVoucher', 'lastReconciledAt')) };
@@ -108,7 +109,9 @@ export function adminRoutes(app: FastifyInstance) {
   post('/investors/:id/status', ['compliance'], async (u, b, a) => {
     const p = await byId(a.id), s = Number(b.status);
     if (![1, 2, 3, 4].includes(s)) fail('状态无效');
-    return { tx: (await send(await signer(u), 'IdentityRegistry', 'setInvestorStatus', [p.investorId, s])).hash };
+    if (s === 1) return { tx: (await send(await signer(u), 'CaseController', 'restoreStatus', [p.investorId])).hash };
+    // 限制资格与冻结的效果相同，也须审计机构复核
+    return submitForReview(u, 'proposeRestrictStatus', [p.investorId, s, await document(b.evidenceHash, '依据文件')], `${p.memberNo} ${CHAIN_STATUS[s]}`);
   });
   const byId = async (id: unknown) => { const r = await one("SELECT * FROM investors WHERE id=$1 AND status='approved'", [intId(id)]); return r ? toPerson(r) : fail('股东不存在', 'NOT_FOUND', 404); };
 
@@ -303,20 +306,50 @@ export function adminRoutes(app: FastifyInstance) {
   post('/capital/:id/submit', ['director'], async (u, _b, a) => ({ proposalId: await submitAction(u.id, intId(a.id)) }));
 
   // ---------- 案件：冻结、换钱包、特殊划转、质押 ----------
-  const KIND = ['绑定新钱包', '更换钱包', '特殊划转', '解冻', '质押登记', '解除质押'], CST = ['none', 'proposed', 'executed', 'rejected', 'expired'];
+  const KIND = ['绑定新钱包', '更换钱包', '特殊划转', '解冻', '质押登记', '解除质押', '冻结', '限制资格'], REVIEWED = [6, 7], CST = ['none', 'proposed', 'executed', 'rejected', 'expired'];
+  const CHAIN_STATUS = ['', '恢复正常', '暂停资格', '转为遗产账户', '移出白名单'];
+  /** 须审计机构复核的案件。股东、范围和数量都从链上内容解出，不用提交时另存的摘要 */
+  async function reviews() {
+    const [evs, ends, ps, staff, notes] = await Promise.all([events('CaseController', 'CaseProposed'), events('CaseController', 'CaseExecuted', 'CaseRejected'), people(),
+      q("SELECT w.address, u.role, u.display_name FROM wallets w JOIN users u ON u.id=w.user_id WHERE u.role<>'shareholder'"), q("SELECT detail FROM audit WHERE action='驳回冻结申请'")]);
+    const nm = new Map(ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`])), who = new Map(staff.map((s) => [s.address.toLowerCase(), s]));
+    return (await Promise.all(evs.filter((e) => REVIEWED.includes(Number(e.args.kind))).map(async (e) => {
+      const id = e.args.caseId as Hex, c = await read('CaseController', 'getCase', [id]), end = ends.find((x) => x.args.caseId === id), by = who.get(String(end?.args.executor ?? end?.args.by ?? '').toLowerCase());
+      let investorId: Hex, scope: string;
+      if (Number(c.kind) === 6) { const [i, wallet, n] = decodeAbiParameters([{ type: 'bytes32' }, { type: 'address' }, { type: 'uint256' }], c.payload); investorId = i; scope = wallet === zeroAddress ? '冻结整个账户' : `冻结至 ${n.toLocaleString('en-US')} 枚`; }
+      else { const [i, s] = decodeAbiParameters([{ type: 'bytes32' }, { type: 'uint8' }], c.payload); investorId = i; scope = CHAIN_STATUS[s]; }
+      return { id, ts: e.ts, name: nm.get(investorId) ?? investorId, scope, status: CST[Number(c.status)], evidenceHash: c.evidenceHash as Hex, expiresAt: Number(c.expiresAt), submittedBy: who.get(e.args.proposer.toLowerCase())?.display_name ?? '',
+        closedAt: end?.ts ?? null, closedBy: by?.display_name ?? '', withdrawn: end?.name === 'CaseRejected' && by?.role === 'compliance', reason: notes.find((n) => n.detail.caseId === id)?.detail.reason ?? null };
+    }))).reverse();
+  }
+  async function submitForReview(u: User, fn: 'proposeFreeze' | 'proposeRestrictStatus', args: unknown[], summary: string) {
+    // 旧版合约没有复核步骤，不能退回到单人冻结
+    const selector = encode('CaseController', fn, args).slice(2, 10);
+    if (!(await pub.getCode({ address: addr('CaseController') }))?.includes(selector)) fail('当前部署的是旧版合约，不支持双人复核，须重新部署合约后才能冻结', 'OLD_CONTRACT', 409);
+    const x = await send(await signer(u), 'CaseController', fn, args), caseId = (await eventOf(x.hash, 'CaseController', 'CaseProposed')).caseId;
+    await audit(u.id, '提交冻结申请', { caseId, summary });
+    return { caseId, tx: x.hash };
+  }
   get('/cases', async () => {
-    const [evs, reqs, ps, wm, fr] = await Promise.all([events('CaseController', 'CaseProposed'), q('SELECT w.*, i.member_no FROM wallet_requests w JOIN investors i ON i.user_id=w.user_id ORDER BY w.id DESC'), people(), walletMap(), events('CaseController', 'InvestorFrozenByCompliance', 'AmountFrozenByCompliance')]);
-    const nm = new Map(ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`]));
+    const [all, reqs, reviewed] = await Promise.all([events('CaseController', 'CaseProposed'), q('SELECT w.*, i.member_no FROM wallet_requests w JOIN investors i ON i.user_id=w.user_id ORDER BY w.id DESC'), reviews()]);
+    const evs = all.filter((e) => !REVIEWED.includes(Number(e.args.kind)));
     const props = new Map((await q("SELECT id, status, detail FROM gov_proposals WHERE kind='case'")).map((r) => [r.detail.caseId, r]));
     return { cases: (await Promise.all(evs.map(async (e) => { const c = await read('CaseController', 'getCase', [e.args.caseId]); return { id: e.args.caseId, kind: KIND[Number(c.kind)], status: CST[Number(c.status)], ts: e.ts, executableAt: Number(c.executableAt), expiresAt: Number(c.expiresAt), evidenceHash: c.evidenceHash, proposalId: props.get(e.args.caseId)?.id ?? null, summary: props.get(e.args.caseId)?.detail.summary ?? '' }; }))).reverse(),
       requests: reqs.map((r) => ({ id: r.id, memberNo: r.member_no, reason: r.reason, status: r.status, oldWallet: r.old_wallet, newWallet: r.new_wallet, createdAt: r.created_at })),
-      freezes: fr.map((e) => ({ ts: e.ts, name: nm.get(e.args.investorId ?? wm.get(e.args.wallet?.toLowerCase())) ?? '', amount: e.args.amount ?? null, evidenceHash: e.args.evidenceHash })).reverse() };
+      reviews: reviewed };
   });
   const activeWallet = async (id: unknown) => { const p = await byId(id); const w = await one('SELECT address FROM wallets WHERE user_id=$1 AND active', [p.userId]); return { p, wallet: getAddress(w?.address ?? fail('该股东没有可用钱包', 'NO_WALLET', 409)) }; };
   post('/cases/freeze', ['compliance'], async (u, b) => {
     const ev = await document(b.evidenceHash, '依据文件'), { p, wallet } = await activeWallet(b.investor);
-    const x = b.amount ? await send(await signer(u), 'CaseController', 'freezeAmount', [wallet, qty(b.amount, '冻结数量'), ev]) : await send(await signer(u), 'CaseController', 'freezeInvestor', [p.investorId, ev]);
-    await audit(u.id, '冻结', { memberNo: p.memberNo, amount: b.amount ?? null });
+    const n = b.amount ? qty(b.amount, '冻结数量') : 0n;
+    return submitForReview(u, 'proposeFreeze', [p.investorId, n ? wallet : zeroAddress, n, ev], `${p.memberNo} ${n ? `冻结至 ${n} 枚` : '冻结整个账户'}`);
+  });
+  post('/cases/:id/review', ['auditor'], async (u, b, a) => {
+    const caseId = hash32(a.id, '案件编号');
+    if (typeof b.approve !== 'boolean') fail('请选择批准或驳回');
+    const reason = b.approve ? null : str(b.reason, '驳回原因', 300);
+    const x = await send(await signer(u), 'CaseController', b.approve ? 'approveReview' : 'rejectReview', [caseId]);
+    await audit(u.id, b.approve ? '批准冻结申请' : '驳回冻结申请', { caseId, ...(reason ? { reason } : {}) });
     return { tx: x.hash };
   });
   post('/cases', ['compliance'], async (u, b) => {

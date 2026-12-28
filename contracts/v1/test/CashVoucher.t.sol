@@ -177,8 +177,7 @@ contract CashVoucherTest is Market {
     }
 
     function test_frozenInvestorCannotWithdraw() public {
-        vm.prank(p.compliance);
-        cases.freezeInvestor(id(1), WHY);
+        _freeze(1);
         vm.expectRevert(abi.encodeWithSelector(ICashVoucher.NotEligible.selector, w(1)));
         vm.prank(w(1));
         voucher.requestWithdrawal(1);

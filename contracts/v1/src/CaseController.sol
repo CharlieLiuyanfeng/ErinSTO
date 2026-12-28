@@ -9,8 +9,8 @@ import {IShareExchange} from "./interfaces/IShareExchange.sol";
 import {IShareToken} from "./interfaces/IShareToken.sol";
 
 /// @title 案件控制器(不可升级,未经审计)
-/// @notice 权限边界:合规官可以单独冻结(只会收紧);解冻、绑定或更换钱包、特殊划转、质押
-///         都须合规官发起、治理执行,且两者不能是同一账户。
+/// @notice 权限边界:任何人都不能单独冻结。冻结和限制资格须合规官提交、审计方复核,复核通过前不影响股东;
+///         解冻、绑定或更换钱包、特殊划转、质押都须合规官发起、治理执行。提交人和批准人不能是同一账户。
 contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
     IIdentityRegistry public immutable registry;
     IShareToken public immutable shareToken;
@@ -41,25 +41,52 @@ contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
         _setCaseTiming(delay, ttl);
     }
 
-    // ---------------------------------------------------------------- 立即冻结
+    // ---------------------------------------------------------------- 冻结与限制资格:合规官提交,审计方复核
 
-    function freezeInvestor(bytes32 investorId, bytes32 evidenceHash) external restricted nonReentrant {
-        _requireEvidence(evidenceHash);
+    /// @param wallet 为 0 时冻结整户(amount 须为 0);否则把该钱包的冻结数量调高到 amount
+    function proposeFreeze(bytes32 investorId, address wallet, uint256 amount, bytes32 evidenceHash)
+        external
+        restricted
+        returns (bytes32)
+    {
         _requireInvestor(investorId);
-        exchange.cancelAllOf(investorId);
-        shareToken.setInvestorFrozen(investorId, true);
-        emit InvestorFrozenByCompliance(investorId, evidenceHash);
+        _requireFreezable(investorId, wallet, amount);
+        return _propose(CaseKind.Freeze, evidenceHash, abi.encode(investorId, wallet, amount));
     }
 
-    function freezeAmount(address wallet, uint256 amount, bytes32 evidenceHash) external restricted nonReentrant {
-        _requireEvidence(evidenceHash);
-        bytes32 investorId = registry.investorIdOf(wallet);
+    function proposeRestrictStatus(bytes32 investorId, IIdentityRegistry.InvestorStatus status, bytes32 evidenceHash)
+        external
+        restricted
+        returns (bytes32)
+    {
         _requireInvestor(investorId);
-        (,, uint256 frozen) = shareToken.encumbrancesOf(wallet);
-        if (amount <= frozen) revert InvalidCase(); // 调低须走 Unfreeze 案件
-        exchange.cancelAllOf(investorId);
-        shareToken.setFrozenAmount(wallet, amount);
-        emit AmountFrozenByCompliance(wallet, amount, evidenceHash);
+        _requireRestriction(investorId, status);
+        return _propose(CaseKind.RestrictStatus, evidenceHash, abi.encode(investorId, status));
+    }
+
+    function approveReview(bytes32 caseId) external restricted nonReentrant {
+        Case storage c = _cases[caseId];
+        if (!_needsAuditor(c.kind)) revert WrongApprover(caseId);
+        _markExecuted(caseId, c);
+        if (c.kind == CaseKind.Freeze) {
+            _freeze(caseId, c.payload);
+        } else {
+            (bytes32 investorId, IIdentityRegistry.InvestorStatus status) =
+                abi.decode(c.payload, (bytes32, IIdentityRegistry.InvestorStatus));
+            _requireRestriction(investorId, status);
+            registry.setInvestorStatus(investorId, status);
+        }
+    }
+
+    function rejectReview(bytes32 caseId) external restricted {
+        Case storage c = _cases[caseId];
+        if (!_needsAuditor(c.kind)) revert WrongApprover(caseId);
+        _markRejected(caseId, c);
+    }
+
+    function restoreStatus(bytes32 investorId) external restricted {
+        _requireInvestor(investorId);
+        registry.setInvestorStatus(investorId, IIdentityRegistry.InvestorStatus.Active);
     }
 
     // ---------------------------------------------------------------- 发起
@@ -136,12 +163,8 @@ contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
 
     function executeCase(bytes32 caseId) external restricted nonReentrant {
         Case storage c = _cases[caseId];
-        CaseStatus status = _liveStatus(c);
-        if (status != CaseStatus.Proposed) revert CaseNotExecutable(caseId, status);
-        if (block.timestamp < c.executableAt) revert TooEarly(c.executableAt);
-        if (msg.sender == c.proposer) revert SelfApproval(msg.sender);
-        c.status = CaseStatus.Executed;
-        emit CaseExecuted(caseId, msg.sender);
+        if (_needsAuditor(c.kind)) revert WrongApprover(caseId); // 治理不能代替审计方批准冻结
+        _markExecuted(caseId, c);
 
         if (c.kind == CaseKind.BindWallet) {
             (bytes32 investorId, address wallet) = abi.decode(c.payload, (bytes32, address));
@@ -166,14 +189,22 @@ contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
 
     function rejectCase(bytes32 caseId) external restricted nonReentrant {
         Case storage c = _cases[caseId];
-        if (c.status != CaseStatus.Proposed) revert CaseNotExecutable(caseId, c.status);
-        c.status = CaseStatus.Rejected;
-        emit CaseRejected(caseId, msg.sender);
+        _markRejected(caseId, c);
         if (c.kind == CaseKind.ReplaceWallet) {
             (address oldWallet,) = abi.decode(c.payload, (address, address));
             delete replacementOf[oldWallet];
             registry.setWalletSuspended(oldWallet, false);
         }
+    }
+
+    /// @dev 提交后情况可能已变,复核时重新检查;先撤单再冻结
+    function _freeze(bytes32 caseId, bytes memory payload) private {
+        (bytes32 investorId, address wallet, uint256 amount) = abi.decode(payload, (bytes32, address, uint256));
+        _requireFreezable(investorId, wallet, amount);
+        exchange.cancelAllOf(investorId);
+        if (wallet == address(0)) shareToken.setInvestorFrozen(investorId, true);
+        else shareToken.setFrozenAmount(wallet, amount);
+        emit FreezeApproved(caseId, investorId, wallet, amount);
     }
 
     /// @dev 撤单 → 绑定新钱包(已绑定则跳过)→ 迁移余额、质押与冻结 → 旧钱包退役
@@ -215,6 +246,48 @@ contract CaseController is ICaseController, AccessManaged, ReentrancyGuard {
     function _liveStatus(Case storage c) private view returns (CaseStatus) {
         if (c.status == CaseStatus.Proposed && block.timestamp >= c.expiresAt) return CaseStatus.Expired;
         return c.status;
+    }
+
+    function _needsAuditor(CaseKind kind) private pure returns (bool) {
+        return kind == CaseKind.Freeze || kind == CaseKind.RestrictStatus;
+    }
+
+    function _markExecuted(bytes32 caseId, Case storage c) private {
+        CaseStatus status = _liveStatus(c);
+        if (status != CaseStatus.Proposed) revert CaseNotExecutable(caseId, status);
+        if (block.timestamp < c.executableAt) revert TooEarly(c.executableAt);
+        if (msg.sender == c.proposer) revert SelfApproval(msg.sender);
+        c.status = CaseStatus.Executed;
+        emit CaseExecuted(caseId, msg.sender);
+    }
+
+    function _markRejected(bytes32 caseId, Case storage c) private {
+        if (c.status != CaseStatus.Proposed) revert CaseNotExecutable(caseId, c.status);
+        c.status = CaseStatus.Rejected;
+        emit CaseRejected(caseId, msg.sender);
+    }
+
+    function _requireFreezable(bytes32 investorId, address wallet, uint256 amount) private view {
+        if (wallet == address(0)) {
+            if (amount != 0 || shareToken.isInvestorFrozen(investorId)) revert InvalidCase();
+            return;
+        }
+        (,, uint256 frozen) = shareToken.encumbrancesOf(wallet);
+        if (amount <= frozen) revert InvalidCase(); // 调低须走 Unfreeze 案件
+        // 已退役的钱包不在列表里:复核前换过钱包时,须对新钱包重新提交
+        address[] memory list = registry.walletsOf(investorId);
+        for (uint256 i; i < list.length; ++i) {
+            if (list[i] == wallet) return;
+        }
+        revert InvalidCase();
+    }
+
+    /// @dev 恢复正常不走这里,见 restoreStatus
+    function _requireRestriction(bytes32 investorId, IIdentityRegistry.InvestorStatus status) private view {
+        if (
+            status == IIdentityRegistry.InvestorStatus.None || status == IIdentityRegistry.InvestorStatus.Active
+                || status == registry.getInvestor(investorId).status
+        ) revert InvalidCase();
     }
 
     function _propose(CaseKind kind, bytes32 evidenceHash, bytes memory payload) private returns (bytes32 caseId) {

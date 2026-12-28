@@ -42,8 +42,7 @@ contract CaseControllerTest is Market {
         vm.prank(p.compliance);
         bytes32 pledgeCase = cases.proposePledge(w(1), 300, keccak256("bank"), WHY);
         _execute(pledgeCase);
-        vm.prank(p.compliance);
-        cases.freezeAmount(w(1), 200, WHY);
+        _freezeAmount(1, 200);
         uint256 o = _order(1, 100, PAR);
 
         vm.prank(p.compliance);
@@ -106,10 +105,8 @@ contract CaseControllerTest is Market {
     }
 
     function test_TC_G09_G10_G11_estate() public {
-        vm.startPrank(p.compliance);
-        cases.freezeInvestor(id(1), WHY);
-        registry.setInvestorStatus(id(1), IIdentityRegistry.InvestorStatus.Estate);
-        vm.stopPrank();
+        _freeze(1);
+        _restrict(1, IIdentityRegistry.InvestorStatus.Estate);
         bytes32 two = _proposeForced(1, _pair(w(60), w(61)), _amounts(500, 500));
         _expectReject(IShareToken.TransferCode.HolderCapExceeded, address(0), address(0), 0);
         _execute(two);
@@ -138,8 +135,7 @@ contract CaseControllerTest is Market {
 
     function test_TC_G13_freezeCancelsOrdersForGood() public {
         uint256 o = _order(1, 500, PAR);
-        vm.prank(p.compliance);
-        cases.freezeInvestor(id(1), WHY);
+        _freeze(1);
         assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Cancelled));
         _expectReject(IShareToken.TransferCode.SenderFrozen, w(1), address(0), 1);
         _order(1, 1, PAR);
@@ -155,11 +151,11 @@ contract CaseControllerTest is Market {
 
     function test_TC_G14_partialFreeze() public {
         _order(1, 900, PAR);
-        vm.startPrank(p.compliance);
-        cases.freezeAmount(w(1), 300, WHY);
+        _freezeAmount(1, 300);
         assertEq(token.availableOf(w(1)), 700);
-        vm.expectRevert(ICaseController.InvalidCase.selector); // 不能单方面调低
-        cases.freezeAmount(w(1), 100, WHY);
+        vm.startPrank(p.compliance);
+        vm.expectRevert(ICaseController.InvalidCase.selector); // 不能用冻结来调低
+        cases.proposeFreeze(id(1), w(1), 100, WHY);
         bytes32 caseId = cases.proposeUnfreeze(id(1), w(1), 100, WHY);
         vm.stopPrank();
         _execute(caseId);
@@ -167,8 +163,7 @@ contract CaseControllerTest is Market {
     }
 
     function test_forcedTransferConsumesFrozen() public {
-        vm.prank(p.compliance);
-        cases.freezeAmount(w(1), 1000, WHY);
+        _freezeAmount(1, 1000);
         address[] memory to = new address[](1);
         uint256[] memory v = new uint256[](1);
         (to[0], v[0]) = (w(2), 400);
@@ -209,6 +204,132 @@ contract CaseControllerTest is Market {
         _execute(caseId);
     }
 
+    /// 复核前股东的挂单、成交和出金都不受影响;复核后才撤单并冻结
+    function test_freezeHasNoEffectBeforeReview() public {
+        uint256 o = _order(1, 500, PAR);
+        bytes32 whole = _proposeFreeze(1, address(0), 0);
+        bytes32 part = _proposeFreeze(1, w(1), 300);
+        assertFalse(token.isInvestorFrozen(id(1)));
+        assertEq(token.availableOf(w(1)), 500);
+        _fill(2, o, 100);
+        _order(1, 10, PAR);
+        vm.prank(w(1));
+        voucher.requestWithdrawal(1);
+
+        _review(part);
+        assertEq(uint8(exchange.orderStatus(o)), uint8(IShareExchange.OrderStatus.Cancelled));
+        assertEq(token.availableOf(w(1)), 600);
+        vm.expectEmit(address(cases));
+        emit ICaseController.FreezeApproved(whole, id(1), address(0), 0);
+        _review(whole);
+        assertTrue(token.isInvestorFrozen(id(1)));
+        assertEq(token.balanceOf(w(1)), 900); // 冻结不改变持股
+    }
+
+    /// 除合规官提交、审计方复核外,没有别的路径能冻结
+    function test_freezeNeedsBothRoles() public {
+        bytes32 caseId = _proposeFreeze(1, address(0), 0);
+        address[4] memory others = [p.compliance, p.governance, p.treasurer, outsider];
+        for (uint256 i; i < others.length; ++i) {
+            _expectUnauthorized(others[i]);
+            vm.prank(others[i]);
+            cases.approveReview(caseId);
+            _expectUnauthorized(others[i]);
+            vm.prank(others[i]);
+            token.setInvestorFrozen(id(1), true);
+            _expectUnauthorized(others[i]);
+            vm.prank(others[i]);
+            token.setFrozenAmount(w(1), 1);
+            _expectUnauthorized(others[i]);
+            vm.prank(others[i]);
+            registry.setInvestorStatus(id(1), IIdentityRegistry.InvestorStatus.Suspended);
+        }
+        // 治理不能用执行案件的入口代替审计方
+        vm.expectRevert(abi.encodeWithSelector(ICaseController.WrongApprover.selector, caseId));
+        _execute(caseId);
+        // 审计方不能自己提交,也不能批准其他案件
+        vm.startPrank(c.auditor);
+        _expectUnauthorized(c.auditor);
+        cases.proposeFreeze(id(2), address(0), 0, WHY);
+        _expectUnauthorized(c.auditor);
+        cases.executeCase(caseId);
+        vm.stopPrank();
+        vm.prank(p.compliance);
+        bytes32 bind = cases.proposeBindWallet(id(1), fresh, WHY);
+        vm.expectRevert(abi.encodeWithSelector(ICaseController.WrongApprover.selector, bind));
+        _review(bind);
+        vm.expectRevert(abi.encodeWithSelector(ICaseController.WrongApprover.selector, bind));
+        vm.prank(c.auditor);
+        cases.rejectReview(bind);
+        assertFalse(token.isInvestorFrozen(id(1)));
+    }
+
+    function test_freezeRejectedWithdrawnOrExpiredNeverApplies() public {
+        bytes32 rejected = _proposeFreeze(1, address(0), 0);
+        vm.prank(c.auditor);
+        cases.rejectReview(rejected);
+        _expectClosed(rejected, ICaseController.CaseStatus.Rejected);
+        bytes32 withdrawn = _proposeFreeze(1, address(0), 0);
+        vm.prank(p.compliance);
+        cases.rejectCase(withdrawn);
+        _expectClosed(withdrawn, ICaseController.CaseStatus.Rejected);
+        bytes32 expired = _proposeFreeze(1, address(0), 0);
+        skip(30 days);
+        _expectClosed(expired, ICaseController.CaseStatus.Expired);
+        assertFalse(token.isInvestorFrozen(id(1)));
+        bytes32 done = _proposeFreeze(1, address(0), 0);
+        _review(done);
+        _expectClosed(done, ICaseController.CaseStatus.Executed);
+    }
+
+    function _expectClosed(bytes32 caseId, ICaseController.CaseStatus status) internal {
+        vm.expectRevert(abi.encodeWithSelector(ICaseController.CaseNotExecutable.selector, caseId, status));
+        _review(caseId);
+    }
+
+    function test_freezeInputsAndRecheckAtReview() public {
+        vm.startPrank(p.compliance);
+        vm.expectRevert(ICaseController.EvidenceRequired.selector);
+        cases.proposeFreeze(id(1), address(0), 0, 0);
+        vm.expectRevert(ICaseController.InvalidCase.selector); // 整户冻结不带数量
+        cases.proposeFreeze(id(1), address(0), 1, WHY);
+        vm.expectRevert(ICaseController.InvalidCase.selector); // 别人的钱包
+        cases.proposeFreeze(id(1), w(2), 1, WHY);
+        vm.expectRevert(ICaseController.InvalidCase.selector); // 未登记的股东
+        cases.proposeFreeze(id(99), address(0), 0, WHY);
+        vm.stopPrank();
+        // 两份重复的提交只有一份能通过
+        bytes32 a = _proposeFreeze(2, address(0), 0);
+        bytes32 b = _proposeFreeze(2, address(0), 0);
+        _review(a);
+        vm.expectRevert(ICaseController.InvalidCase.selector);
+        _review(b);
+        // 复核前换了钱包:旧提交不能落到已退役的钱包上
+        bytes32 part = _proposeFreeze(1, w(1), 100);
+        vm.prank(p.compliance);
+        bytes32 replace = cases.proposeReplaceWallet(w(1), fresh, WHY);
+        _execute(replace);
+        vm.expectRevert(ICaseController.InvalidCase.selector);
+        _review(part);
+    }
+
+    /// 限制资格与冻结效果相同,走同一流程;恢复正常不需要复核
+    function test_restrictStatusNeedsReview() public {
+        vm.startPrank(p.compliance);
+        vm.expectRevert(ICaseController.InvalidCase.selector);
+        cases.proposeRestrictStatus(id(1), IIdentityRegistry.InvestorStatus.Active, WHY);
+        bytes32 caseId = cases.proposeRestrictStatus(id(1), IIdentityRegistry.InvestorStatus.Suspended, WHY);
+        vm.stopPrank();
+        assertTrue(registry.canSend(w(1)));
+        _review(caseId);
+        assertFalse(registry.canSend(w(1)));
+        _freeze(1);
+        vm.prank(p.compliance);
+        cases.restoreStatus(id(1));
+        assertTrue(registry.canSend(w(1)));
+        assertTrue(token.isInvestorFrozen(id(1))); // 恢复资格不等于解冻
+    }
+
     /// 冻结要在一个区块内完成:最坏情况是卖方挂满 20 张单、每张都有 49 人认购
     function test_gas_freezeWorstCase() public {
         _enableRofr();
@@ -219,9 +340,10 @@ contract CaseControllerTest is Market {
                 exchange.subscribeRofr(o, 1);
             }
         }
-        vm.prank(p.compliance);
+        bytes32 caseId = _proposeFreeze(1, address(0), 0);
+        vm.prank(c.auditor);
         uint256 g = gasleft();
-        cases.freezeInvestor(id(1), WHY);
+        cases.approveReview(caseId);
         g -= gasleft();
         emit log_named_uint("freeze worst-case gas", g);
         assertEq(token.totalLocked(), 0);
@@ -363,10 +485,9 @@ contract CorporateActionsTest is Market {
 
     function test_TC_G15_split() public {
         uint256 o = _order(1, 100, PAR);
-        vm.startPrank(p.compliance);
-        cases.freezeAmount(w(2), 10, WHY);
+        _freezeAmount(2, 10);
+        vm.prank(p.compliance);
         bytes32 pledgeCase = cases.proposePledge(w(2), 20, keccak256("bank"), WHY);
-        vm.stopPrank();
         vm.startPrank(p.governance);
         cases.executeCase(pledgeCase);
         corporate.split(2, WHY);

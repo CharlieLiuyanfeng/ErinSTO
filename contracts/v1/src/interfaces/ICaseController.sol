@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity 0.8.24;
 
+import {IIdentityRegistry} from "./IIdentityRegistry.sol";
+
 /// @title 案件控制器:冻结、换钱包、特殊划转与质押
-/// @notice 唯一持有 CASE_EXECUTOR 的合约。合规官发起、治理多签执行,任何一方不能单独转走股权。
+/// @notice 唯一持有 CASE_EXECUTOR 的合约。冻结和限制资格由合规官提交、审计方复核;
+///         其余案件由合规官发起、治理多签执行。任何一方不能单独冻结或转走股权。
 interface ICaseController {
     enum CaseKind {
         BindWallet,
@@ -10,7 +13,9 @@ interface ICaseController {
         ForcedTransfer,
         Unfreeze,
         Pledge,
-        ReleasePledge
+        ReleasePledge,
+        Freeze,
+        RestrictStatus
     }
     enum CaseStatus {
         None,
@@ -30,8 +35,8 @@ interface ICaseController {
         bytes payload; // 按 kind 做 ABI 编码,格式见各 propose 函数的参数
     }
 
-    event InvestorFrozenByCompliance(bytes32 indexed investorId, bytes32 evidenceHash);
-    event AmountFrozenByCompliance(address indexed wallet, uint256 amount, bytes32 evidenceHash);
+    /// @dev wallet 为 0 表示冻结整户。批准人见同一笔交易的 CaseExecuted
+    event FreezeApproved(bytes32 indexed caseId, bytes32 indexed investorId, address indexed wallet, uint256 amount);
     event CaseProposed(
         bytes32 indexed caseId,
         CaseKind indexed kind,
@@ -47,18 +52,30 @@ interface ICaseController {
     error CaseNotExecutable(bytes32 caseId, CaseStatus status);
     error TooEarly(uint64 executableAt);
     error SelfApproval(address account);
+    /// @dev 冻结类案件只能由审计方批准,其余案件只能由治理批准
+    error WrongApprover(bytes32 caseId);
     error EvidenceRequired();
     error WalletUnderReplacement(address wallet);
     error InvalidCase();
 
     event CaseTimingChanged(uint64 delay, uint64 ttl);
 
-    /// @dev COMPLIANCE。立即生效:先撤销其全部挂单,再冻结。解冻须走案件
-    function freezeInvestor(bytes32 investorId, bytes32 evidenceHash) external;
-    /// @dev COMPLIANCE。立即生效;只能调高冻结数量,调低须走 Unfreeze 案件
-    function freezeAmount(address wallet, uint256 amount, bytes32 evidenceHash) external;
+    /// @dev COMPLIANCE。只提交,不影响股东的挂单和股权。wallet 为 0 表示冻结整户,否则按数量冻结,只能调高
+    function proposeFreeze(bytes32 investorId, address wallet, uint256 amount, bytes32 evidenceHash)
+        external
+        returns (bytes32 caseId);
+    /// @dev COMPLIANCE。暂停资格、转遗产账户、移出白名单同样会限制股东处分股权,与冻结走同一流程
+    function proposeRestrictStatus(bytes32 investorId, IIdentityRegistry.InvestorStatus status, bytes32 evidenceHash)
+        external
+        returns (bytes32 caseId);
+    /// @dev AUDITOR。批准后立即生效;冻结时先撤销其全部挂单
+    function approveReview(bytes32 caseId) external;
+    /// @dev AUDITOR。合规官撤回自己的提交用 rejectCase
+    function rejectReview(bytes32 caseId) external;
+    /// @dev COMPLIANCE。把资格恢复为正常,不影响冻结
+    function restoreStatus(bytes32 investorId) external;
 
-    /// @dev 以下 propose 均为 COMPLIANCE
+    /// @dev 以下 propose 均为 COMPLIANCE,由治理执行
     function proposeBindWallet(bytes32 investorId, address wallet, bytes32 evidenceHash)
         external
         returns (bytes32 caseId);

@@ -9,6 +9,7 @@ import {CashVoucher} from "../src/CashVoucher.sol";
 import {CorporateActions} from "../src/CorporateActions.sol";
 import {DividendDistributor} from "../src/DividendDistributor.sol";
 import {IdentityRegistry} from "../src/IdentityRegistry.sol";
+import {IIdentityRegistry} from "../src/interfaces/IIdentityRegistry.sol";
 import {INavOracle} from "../src/interfaces/INavOracle.sol";
 import {IShareToken} from "../src/interfaces/IShareToken.sol";
 import {NavOracle} from "../src/NavOracle.sol";
@@ -127,6 +128,31 @@ abstract contract Base is Test {
     function _three(uint256 a, uint256 b, uint256 e) internal pure returns (uint256[] memory v) {
         v = new uint256[](3);
         (v[0], v[1], v[2]) = (a, b, e);
+    }
+
+    // ---- 冻结:合规官提交,审计方复核。wallet 为 0 表示整户
+
+    function _proposeFreeze(uint256 i, address wallet, uint256 amount) internal returns (bytes32) {
+        vm.prank(p.compliance);
+        return cases.proposeFreeze(id(i), wallet, amount, WHY);
+    }
+
+    function _review(bytes32 caseId) internal {
+        vm.prank(c.auditor);
+        cases.approveReview(caseId);
+    }
+
+    function _freeze(uint256 i) internal {
+        _review(_proposeFreeze(i, address(0), 0));
+    }
+
+    function _freezeAmount(uint256 i, uint256 amount) internal {
+        _review(_proposeFreeze(i, w(i), amount));
+    }
+
+    function _restrict(uint256 i, IIdentityRegistry.InvestorStatus status) internal {
+        vm.prank(p.compliance);
+        _review(cases.proposeRestrictStatus(id(i), status, WHY));
     }
 
     // ---- NAV

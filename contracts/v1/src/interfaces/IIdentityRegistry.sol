@@ -42,7 +42,7 @@ interface IIdentityRegistry {
     function registerInvestor(bytes32 investorId, address wallet, uint64 kycExpiry, bytes32 kycHash) external;
     /// @dev COMPLIANCE
     function updateKyc(bytes32 investorId, uint64 kycExpiry, bytes32 kycHash) external;
-    /// @dev COMPLIANCE。改变状态不释放名额,只有合计持仓归零才释放。
+    /// @dev CASE_EXECUTOR。限制资格须审计方复核。改变状态不释放名额,只有合计持仓归零才释放。
     function setInvestorStatus(bytes32 investorId, InvestorStatus status) external;
     /// @dev CASE_EXECUTOR。绑定新钱包须双人审批,防止合规官单独给股东加钱包后转走股权。
     function bindWallet(bytes32 investorId, address wallet) external;

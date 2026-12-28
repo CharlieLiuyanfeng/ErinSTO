@@ -307,8 +307,7 @@ contract RofrTest is Market {
         voucher.reverseDeposit(ref);
         assertEq(voucher.debtOf(id(2)), 5);
         _subscribe(3, o, 100);
-        vm.prank(p.compliance);
-        cases.freezeInvestor(id(3), WHY); // 认购随冻结撤销
+        _freeze(3); // 认购随冻结撤销
         exchange.allocateRofr(o);
         assertEq(token.balanceOf(w(1)), 300_100);
         assertEq(voucher.availableOf(id(3)), RICH);

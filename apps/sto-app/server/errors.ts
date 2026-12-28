@@ -74,6 +74,7 @@ export const contractErrors: Record<string, (a: any[]) => string> = {
   WalletUnderReplacement: () => '钱包正在更换，暂不能使用',
   InvalidCase: () => '案件内容无效，或与当前状态不符',
   EvidenceRequired: () => '缺少依据文件',
+  WrongApprover: () => '冻结类案件只能由审计机构复核，其他案件只能由治理多签批准',
   SelfApproval: () => '不能批准自己发起的案件',
   DuplicateHolder: () => '名册中有重复的股东',
   GenesisNotDone: () => '初始发行尚未完成',
