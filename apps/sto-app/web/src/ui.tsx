@@ -54,11 +54,12 @@ export const toLocal = (ts: number) => { const d = new Date(ts * 1000); return n
 export const Tag = ({ c = '', children }: { c?: string; children: ReactNode }) => <span className={'tag ' + c}>{children}</span>;
 export const Figs = ({ items }: { items: [string, ReactNode, ReactNode?][] }) => <div className="figs">{items.map(([k, v, s]) => <div key={k}><span>{k}</span><b>{v}</b>{s && <small>{s}</small>}</div>)}</div>;
 export const Facts = ({ items }: { items: [string, ReactNode][] }) => <dl>{items.map(([k, v], i) => <div key={i}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+/** 股东门户在窄屏上把每行改排成一张卡片（见 app.css）。列多的表在平板宽度就改排；role 用来在改排后保留表格语义 */
 export function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
   if (!rows.length) return <p className="empty">{empty}</p>;
   const num = (h: string) => h.startsWith('#');
-  return <div className="scroll"><table><thead><tr>{head.map((h, i) => <th key={i} className={num(h) ? 'n' : ''}>{h.replace('#', '')}</th>)}</tr></thead>
-    <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className={num(head[j]) ? 'n' : ''}>{c}</td>)}</tr>)}</tbody></table></div>;
+  return <div className={'scroll' + (head.length > 4 ? ' wide' : '')}><table role="table"><thead role="rowgroup"><tr role="row">{head.map((h, i) => <th key={i} role="columnheader" className={num(h) ? 'n' : ''}>{h.replace('#', '')}</th>)}</tr></thead>
+    <tbody role="rowgroup">{rows.map((r, i) => <tr key={i} role="row">{r.map((c, j) => <td key={j} role="cell" data-label={head[j].replace('#', '') || undefined} className={num(head[j]) ? 'n' : ''}>{c}</td>)}</tr>)}</tbody></table></div>;
 }
 export const Loading = ({ d }: { d: { error: string } }) => d.error ? <p className="err" role="alert">{d.error}</p> : <p className="empty">正在读取</p>;
 
@@ -164,14 +165,23 @@ export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; 
     window.addEventListener('hashchange', h); window.addEventListener('signed-out', out);
     return () => { window.removeEventListener('hashchange', h); window.removeEventListener('signed-out', out); };
   }, [side]);
-  const go = (p: string) => { location.hash = p; window.scrollTo(0, 0); };
+  const [menu, setMenu] = useState(false), head = useRef<HTMLElement>(null), menuBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const out = (e: Event) => { if (!head.current?.contains(e.target as Node)) setMenu(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMenu(false); menuBtn.current?.focus(); } };
+    document.addEventListener('pointerdown', out); document.addEventListener('focusin', out); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('focusin', out); document.removeEventListener('keydown', esc); };
+  }, [menu]);
+  const go = (p: string) => { setMenu(false); location.hash = p; window.scrollTo(0, 0); };
   if (me === undefined) return <main className="pad"><p className="empty">正在读取</p></main>;
-  if (!me) return <><Login side={side} title={title} done={setMe} /><Toast /></>;
+  if (!me) return <div className={side}><Login side={side} title={title} done={(u) => { setMenu(false); setMe(u); }} /><Toast /></div>;
   const ts = tabs(me), cur = ts.some(([k]) => k === page) ? page : ts[0][0];
-  return <><header className={'head ' + (side === 'admin' ? 'dark' : '')}><div className="pad"><div className="hrow"><div className="brand"><b>{title}</b><span>{CHAIN_NAME} 链 · 本地测试环境，数据均为虚构</span></div>
-    <div className="who">{me.displayName}<button className="link" onClick={() => postJson('/logout', {}).finally(() => setMe(null))}>退出</button></div></div>
-    <nav className="tabs" aria-label="页面">{ts.map(([k, t]) => <button key={k} className="tab" aria-current={k === cur ? 'page' : undefined} onClick={() => go(k)}>{t}</button>)}</nav></div></header>
-    <main className="pad">{pages(cur, me, go)}</main><Toast /></>;
+  const who = <div className="who">{me.displayName}<button className="link" onClick={() => postJson('/logout', {}).finally(() => setMe(null))}>退出</button></div>;
+  return <div className={side}><header ref={head} className={'head ' + (side === 'admin' ? 'dark' : '')}><div className="pad"><div className="hrow"><div className="brand"><b>{title}</b><span>{CHAIN_NAME} 链 · 本地测试环境，数据均为虚构</span></div>
+    {who}{side === 'portal' && <button ref={menuBtn} type="button" className="b sm ghost menu" aria-expanded={menu} aria-controls="pages" onClick={() => setMenu(!menu)}>{menu ? '收起' : '菜单'}</button>}</div>
+    <div id="pages" className={'pages' + (menu ? ' open' : '')}><nav className="tabs" aria-label="页面">{ts.map(([k, t]) => <button key={k} className="tab" aria-current={k === cur ? 'page' : undefined} onClick={() => go(k)}>{t}</button>)}</nav>{menu && who}</div></div></header>
+    <main className="pad">{pages(cur, me, go)}</main><Toast /></div>;
 }
 function Login({ side, title, done }: { side: string; title: string; done: (u: any) => void }) {
   const [mode, setMode] = useState<'login' | 'register' | 'activate'>('login'), [live, setLive] = useState(true), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
