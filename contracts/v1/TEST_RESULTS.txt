@@ -1,230 +1,244 @@
 日期:2026-12-28  forge 1.7.1  solc 0.8.24(官方原生版)
 
 == forge test --no-match-contract Invariants -vv ==
-Ran 19 tests for test/CasesAndCorporate.t.sol:CaseControllerTest
-[PASS] test_TC_G09_G10_G11_estate() (gas: 1900702)
-[PASS] test_TC_G12_pledge() (gas: 1721580)
-[PASS] test_TC_G13_freezeCancelsOrdersForGood() (gas: 1927265)
-[PASS] test_TC_G14_partialFreeze() (gas: 1015125)
+Ran 4 tests for test/Bids.t.sol:BidCapTest
+[PASS] test_cap_filledDuringNotice() (gas: 7117885)
+[PASS] test_cap_newBidderNeedsWholePosition() (gas: 1587308)
+[PASS] test_cap_rofrPartThenNewBidder() (gas: 5535989)
+[PASS] test_gas_freezeWithAcceptedBids() (gas: 224413280)
+Logs:
+  freeze with accepted bids gas: 10569551
+
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 446.33ms (374.61ms CPU time)
+
+Ran 16 tests for test/ShareExchange.t.sol:ShareExchangeTest
+[PASS] testFuzz_fill(uint256,uint256,uint256,uint256) (runs: 1000, μ: 988228, ~: 999035)
+Logs:
+
+[PASS] testFuzz_pauseKeepsRemainingTime(uint256,uint256,uint256,uint256) (runs: 1000, μ: 688025, ~: 688460)
+Logs:
+
+[PASS] test_TC_S07_reentrancy() (gas: 1636486)
+[PASS] test_TC_T01_cannotOverlist() (gas: 1199506)
+[PASS] test_TC_T02_partialFillThenCancel() (gas: 707400)
+[PASS] test_TC_T03_expiryBoundary() (gas: 803018)
+[PASS] test_TC_T04_T05_closeInvalid() (gas: 744620)
+[PASS] test_TC_T06_selfTradeAcrossWallets() (gas: 909709)
+[PASS] test_TC_T07_designatedBuyer() (gas: 701017)
+[PASS] test_TC_T08_T09_quantities() (gas: 1101324)
+[PASS] test_TC_T18_pause() (gas: 930303)
+[PASS] test_orderCountLimit_andDuration() (gas: 6576269)
+[PASS] test_pauseAfterNoticeDoesNotReopenIt() (gas: 1060099)
+[PASS] test_pauseExtensionIsCapped() (gas: 1094154)
+[PASS] test_pauseNotCountedTwice() (gas: 29947982)
+[PASS] test_pauseStopsTheClock() (gas: 1497966)
+Suite result: ok. 16 passed; 0 failed; 0 skipped; finished in 1.86s (1.83s CPU time)
+
+Ran 10 tests for test/ShareExchange.t.sol:RofrTest
+[PASS] testFuzz_allocation(uint256,uint256,uint256,uint256) (runs: 1000, μ: 1664821, ~: 1678579)
+Logs:
+
+[PASS] test_TC_T10_proRataWithCap() (gas: 1665940)
+[PASS] test_TC_T11_undersubscribedOpens() (gas: 1627323)
+[PASS] test_TC_T12_outsiderMustWait() (gas: 938517)
+[PASS] test_TC_T13_outOfBandRefundsAll() (gas: 1157366)
+[PASS] test_TC_T14_cannotCancelAfterSubscription() (gas: 1198235)
+[PASS] test_TC_T15_allDeclineEndsEarly() (gas: 1269340)
+[PASS] test_TC_T16_switchOnlyAffectsNewOrders() (gas: 805596)
+[PASS] test_TC_T17_allOrNoneUndersubscribed() (gas: 1259612)
+[PASS] test_ineligibleSubscriberIsSkipped() (gas: 1954658)
+Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 2.25s (2.23s CPU time)
+
+Ran 21 tests for test/ShareToken.t.sol:ShareTokenTest
+[PASS] testFuzz_checkSettlementMatchesFill(uint256,uint256,uint256,uint256) (runs: 1000, μ: 835283, ~: 819739)
+Logs:
+
+[PASS] test_TC_H01_newcomerTakesLastSlot() (gas: 1204080)
+[PASS] test_TC_H02_51stHolderRejected() (gas: 852487)
+[PASS] test_TC_H03_fullExitToNewcomerAllowed() (gas: 777324)
+[PASS] test_TC_H04_releaseThenReuse() (gas: 1742375)
+[PASS] test_TC_H05_existingHolderBuysAtCap() (gas: 658077)
+[PASS] test_TC_H06_H07_ownWalletsShareOneSlot() (gas: 400311)
+[PASS] test_TC_H08_almostFullExitRejected() (gas: 852507)
+[PASS] test_TC_H09_twoNewcomersSameBlock() (gas: 1504321)
+[PASS] test_TC_H10_listedSharesStayWithSeller() (gas: 628601)
+[PASS] test_TC_H11_unregisteredBuyer() (gas: 640176)
+[PASS] test_TC_H12_H13_capBounds() (gas: 1318727)
+[PASS] test_TC_H14_directTransferBetweenHoldersDisabled() (gas: 165182)
+[PASS] test_TC_H17_H18_genesisValidation() (gas: 44208602)
+[PASS] test_TC_H20_expiredKycCanSellNotBuy() (gas: 1274523)
+[PASS] test_TC_H21_walletLimit() (gas: 1100095)
+[PASS] test_checkpoints_andHoldersAt() (gas: 1279011)
+[PASS] test_genesis_rejectsSameInvestorTwice() (gas: 28541232)
+[PASS] test_pause_blocksTradesNotCancel() (gas: 943848)
+[PASS] test_registry_rejectsReservedAndDuplicateIds() (gas: 130027)
+[PASS] test_suspendedOrEstateCannotTrade() (gas: 769586)
+Suite result: ok. 21 passed; 0 failed; 0 skipped; finished in 1.06s (1.03s CPU time)
+
+Ran 14 tests for test/Bids.t.sol:BidRofrTest
+[PASS] testFuzz_allocationWithBidder(uint256,uint256,uint256,bool) (runs: 1000, μ: 1861466, ~: 1896992)
+Logs:
+
+[PASS] test_allOrNoneNeverSplits() (gas: 6097904)
+[PASS] test_allPreempted_bidderRefunded() (gas: 1797490)
+[PASS] test_bidderFrozenDuringNotice() (gas: 1920241)
+[PASS] test_bidderInDebtDuringNotice() (gas: 1476994)
+[PASS] test_bidderWhoIsHolderSharesProRata() (gas: 1672013)
+[PASS] test_navMovesDuringNotice_refundsEveryone() (gas: 1521745)
+[PASS] test_neitherSideCanWithdrawDuringNotice() (gas: 1463538)
+[PASS] test_notSettledInTime_refundsEveryone() (gas: 1161713)
+[PASS] test_noticeStartsWhenSellerResponds() (gas: 1411932)
+[PASS] test_partPreempted_restGoesToBidder() (gas: 1733997)
+[PASS] test_sellerFrozenDuringNotice() (gas: 1563115)
+[PASS] test_switchAppliesAtResponse() (gas: 1300394)
+[PASS] test_tokenPauseOnlyDelays() (gas: 1450908)
+Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 2.49s (2.48s CPU time)
+
+Ran 23 tests for test/NavOracle.t.sol:NavOracleTest
+[PASS] testFuzz_band(uint256,uint256,uint256) (runs: 1000, μ: 516313, ~: 519343)
+Logs:
+
+[PASS] test_TC_P01_P02_boundaries() (gas: 1023349)
+[PASS] test_TC_P03_P04_rounding() (gas: 761560)
+[PASS] test_TC_P05_P06_P07_navMovesOrders() (gas: 2120478)
+[PASS] test_TC_P08_neverRevives() (gas: 1082353)
+[PASS] test_TC_P09_P10_noticePeriodHalts() (gas: 1046978)
+[PASS] test_TC_P11_P12_expiry() (gas: 988593)
+[PASS] test_TC_P13_bandChange() (gas: 1200932)
+[PASS] test_TC_P14_roleSeparation() (gas: 50728)
+[PASS] test_TC_P16_P17_unusable() (gas: 800052)
+[PASS] test_TC_P18_bandLimits() (gas: 553928)
+[PASS] test_TC_P18_defaultAndMaxBand() (gas: 2065597)
+[PASS] test_TC_P20_tradesDoNotMoveNav() (gas: 669887)
+[PASS] test_TC_P21_noNavNoTrading() (gas: 28953336)
+[PASS] test_auditorChangeSwitchesSignerAfterDelay() (gas: 561765)
+[PASS] test_auditorSignatureRequired() (gas: 206481)
+[PASS] test_governanceCannotSkipTheDelay() (gas: 534136)
+[PASS] test_projectionEqualsSync() (gas: 664611)
+[PASS] test_reportReplayRejected_andCutoffMonotonic() (gas: 616474)
+[PASS] test_reviewerCanWithdrawDuringNotice() (gas: 475679)
+[PASS] test_scheduledChangesCanBeCancelledByGovernanceOnly() (gas: 669652)
+[PASS] test_validityFixedAtReview() (gas: 704486)
+[PASS] test_wideningBandTakes48Hours() (gas: 480500)
+Suite result: ok. 23 passed; 0 failed; 0 skipped; finished in 708.18ms (700.68ms CPU time)
+
+Ran 21 tests for test/CasesAndCorporate.t.sol:CaseControllerTest
+[PASS] test_TC_G09_G10_G11_estate() (gas: 1906534)
+[PASS] test_TC_G12_pledge() (gas: 1734662)
+[PASS] test_TC_G13_freezeCancelsOrdersForGood() (gas: 1943132)
+[PASS] test_TC_G14_partialFreeze() (gas: 1021699)
 [PASS] test_TC_G16_complianceCannotExecute_orSelfApprove() (gas: 377448)
-[PASS] test_TC_H15_replaceWallet_movesEverything() (gas: 1679686)
+[PASS] test_TC_H15_replaceWallet_movesEverything() (gas: 1687260)
 [PASS] test_TC_H16_newWalletOfAnotherHolder() (gas: 304970)
 [PASS] test_TC_H19_forcedPartialToNewcomerAtCap() (gas: 642543)
 [PASS] test_caseTiming() (gas: 250768)
-[PASS] test_forcedTransferConsumesFrozen() (gas: 749790)
-[PASS] test_freezeHasNoEffectBeforeReview() (gas: 1542510)
-[PASS] test_freezeInputsAndRecheckAtReview() (gas: 1134665)
-[PASS] test_freezeNeedsBothRoles() (gas: 628343)
-[PASS] test_freezeRejectedWithdrawnOrExpiredNeverApplies() (gas: 743465)
-[PASS] test_gas_freezeWorstCase() (gas: 218662568)
+[PASS] test_forcedTransferConsumesFrozen() (gas: 749812)
+[PASS] test_freezeHasNoEffectBeforeReview() (gas: 1552843)
+[PASS] test_freezeInputsAndRecheckAtReview() (gas: 1134687)
+[PASS] test_freezeNeedsBothRoles() (gas: 628365)
+[PASS] test_freezeRejectedWithdrawnOrExpiredNeverApplies() (gas: 743487)
+[PASS] test_gas_freezeWorstCase() (gas: 220261457)
 Logs:
-  freeze worst-case gas: 10621929
+  freeze worst-case gas: 10616049
 
 [PASS] test_replaceWallet_worksWithFiveWallets_andReject() (gas: 1498610)
-[PASS] test_restrictStatusNeedsReview() (gas: 523079)
+[PASS] test_restrictStatusCancelsOrders() (gas: 14001036)
+[PASS] test_restrictStatusNeedsReview() (gas: 528911)
+[PASS] test_restrictStatusReleasesOwnSubscription() (gas: 5359496)
 [PASS] test_shortenKycRecheckedAtReview() (gas: 647691)
 [PASS] test_shorteningKycNeedsReview() (gas: 489130)
-Suite result: ok. 19 passed; 0 failed; 0 skipped; finished in 496.53ms (446.99ms CPU time)
-
-Ran 4 tests for test/Bids.t.sol:BidCapTest
-[PASS] test_cap_filledDuringNotice() (gas: 7091002)
-[PASS] test_cap_newBidderNeedsWholePosition() (gas: 1573222)
-[PASS] test_cap_rofrPartThenNewBidder() (gas: 5522117)
-[PASS] test_gas_freezeWithAcceptedBids() (gas: 222786119)
-Logs:
-  freeze with accepted bids gas: 10575311
-
-Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 537.41ms (477.79ms CPU time)
+Suite result: ok. 21 passed; 0 failed; 0 skipped; finished in 316.93ms (292.10ms CPU time)
 
 Ran 12 tests for test/CasesAndCorporate.t.sol:CorporateActionsTest
-[PASS] testFuzz_issueSignatureBindsTerms(uint256,uint256,uint256) (runs: 1000, μ: 231443, ~: 228184)
+[PASS] testFuzz_issueSignatureBindsTerms(uint256,uint256,uint256) (runs: 1000, μ: 234080, ~: 230381)
 Logs:
 
-[PASS] test_TC_G01_G02_issue() (gas: 1482794)
-[PASS] test_TC_G03_batchCap() (gas: 52243779)
-[PASS] test_TC_G04_proportionalReduction() (gas: 29987618)
-[PASS] test_TC_G05_wouldZeroHolder() (gas: 28719066)
-[PASS] test_TC_G06_G07_buyback() (gas: 29307637)
-[PASS] test_TC_G08_buybackWhenExpired_andConsent() (gas: 1140203)
-[PASS] test_TC_G15_split() (gas: 1790282)
-[PASS] test_TC_G17_votingRoll() (gas: 1315474)
+[PASS] test_TC_G01_G02_issue() (gas: 1487674)
+[PASS] test_TC_G03_batchCap() (gas: 52803309)
+[PASS] test_TC_G04_proportionalReduction() (gas: 30550239)
+[PASS] test_TC_G05_wouldZeroHolder() (gas: 29278153)
+[PASS] test_TC_G06_G07_buyback() (gas: 29867376)
+[PASS] test_TC_G08_buybackWhenExpired_andConsent() (gas: 1148156)
+[PASS] test_TC_G15_split() (gas: 1797428)
+[PASS] test_TC_G17_votingRoll() (gas: 1322048)
 [PASS] test_companyWithdrawal() (gas: 187511)
-[PASS] test_issueLengthsMustMatch() (gas: 378915)
-[PASS] test_issueNeedsEachSubscribersSignature() (gas: 1868396)
-Suite result: ok. 12 passed; 0 failed; 0 skipped; finished in 1.07s (1.06s CPU time)
+[PASS] test_issueLengthsMustMatch() (gas: 383309)
+[PASS] test_issueNeedsEachSubscribersSignature() (gas: 1884539)
+Suite result: ok. 12 passed; 0 failed; 0 skipped; finished in 633.68ms (626.70ms CPU time)
 
 Ran 13 tests for test/CashVoucher.t.sol:CashVoucherTest
-[PASS] test_TC_S01_exactPayment() (gas: 939307)
-[PASS] test_TC_S02_oneCentShort() (gas: 774968)
-[PASS] test_TC_S03_capFailureKeepsFunds() (gas: 51574244)
-[PASS] test_TC_S04_unconfirmedDepositUnusable_andSelfReview() (gas: 736359)
+[PASS] test_TC_S01_exactPayment() (gas: 946850)
+[PASS] test_TC_S02_oneCentShort() (gas: 783741)
+[PASS] test_TC_S03_capFailureKeepsFunds() (gas: 52137782)
+[PASS] test_TC_S04_unconfirmedDepositUnusable_andSelfReview() (gas: 743902)
 [PASS] test_TC_S05_duplicateReference() (gas: 345437)
-[PASS] test_TC_S06_S14_withdrawalLocksFunds() (gas: 1414209)
-[PASS] test_TC_S08_S09_reconcile() (gas: 1136193)
+[PASS] test_TC_S06_S14_withdrawalLocksFunds() (gas: 1425491)
+[PASS] test_TC_S08_S09_reconcile() (gas: 1148486)
 [PASS] test_TC_S10_payerMismatch() (gas: 169574)
 [PASS] test_TC_S11_reverseUnused() (gas: 198025)
-[PASS] test_TC_S12_reverseUsed_createsDebt() (gas: 1241822)
+[PASS] test_TC_S12_reverseUsed_createsDebt() (gas: 1249365)
 [PASS] test_TC_S13_noHolderToHolderPayment() (gas: 42665)
 [PASS] test_frozenInvestorCannotWithdraw() (gas: 298415)
 [PASS] test_withdrawalComplete_burnsVoucher() (gas: 463264)
-Suite result: ok. 13 passed; 0 failed; 0 skipped; finished in 76.37ms (61.81ms CPU time)
-
-Ran 10 tests for test/ShareExchange.t.sol:RofrTest
-[PASS] testFuzz_allocation(uint256,uint256,uint256,uint256) (runs: 1000, μ: 1651360, ~: 1666701)
-Logs:
-
-[PASS] test_TC_T10_proRataWithCap() (gas: 1654062)
-[PASS] test_TC_T11_undersubscribedOpens() (gas: 1608514)
-[PASS] test_TC_T12_outsiderMustWait() (gas: 926999)
-[PASS] test_TC_T13_outOfBandRefundsAll() (gas: 1145870)
-[PASS] test_TC_T14_cannotCancelAfterSubscription() (gas: 1188699)
-[PASS] test_TC_T15_allDeclineEndsEarly() (gas: 1249119)
-[PASS] test_TC_T16_switchOnlyAffectsNewOrders() (gas: 798077)
-[PASS] test_TC_T17_allOrNoneUndersubscribed() (gas: 1246785)
-[PASS] test_ineligibleSubscriberIsSkipped() (gas: 1942784)
-Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 2.84s (2.81s CPU time)
-
-Ran 11 tests for test/ShareExchange.t.sol:ShareExchangeTest
-[PASS] testFuzz_fill(uint256,uint256,uint256,uint256) (runs: 1000, μ: 979604, ~: 989918)
-Logs:
-
-[PASS] test_TC_S07_reentrancy() (gas: 1624027)
-[PASS] test_TC_T01_cannotOverlist() (gas: 1187369)
-[PASS] test_TC_T02_partialFillThenCancel() (gas: 698828)
-[PASS] test_TC_T03_expiryBoundary() (gas: 794419)
-[PASS] test_TC_T04_T05_closeInvalid() (gas: 734269)
-[PASS] test_TC_T06_selfTradeAcrossWallets() (gas: 902088)
-[PASS] test_TC_T07_designatedBuyer() (gas: 692427)
-[PASS] test_TC_T08_T09_quantities() (gas: 1088027)
-[PASS] test_TC_T18_pause() (gas: 915437)
-[PASS] test_orderCountLimit_andDuration() (gas: 6517109)
-Suite result: ok. 11 passed; 0 failed; 0 skipped; finished in 1.63s (1.62s CPU time)
-
-Ran 21 tests for test/ShareToken.t.sol:ShareTokenTest
-[PASS] testFuzz_checkSettlementMatchesFill(uint256,uint256,uint256,uint256) (runs: 1000, μ: 825448, ~: 812205)
-Logs:
-
-[PASS] test_TC_H01_newcomerTakesLastSlot() (gas: 1195055)
-[PASS] test_TC_H02_51stHolderRejected() (gas: 844944)
-[PASS] test_TC_H03_fullExitToNewcomerAllowed() (gas: 769781)
-[PASS] test_TC_H04_releaseThenReuse() (gas: 1727354)
-[PASS] test_TC_H05_existingHolderBuysAtCap() (gas: 650534)
-[PASS] test_TC_H06_H07_ownWalletsShareOneSlot() (gas: 400311)
-[PASS] test_TC_H08_almostFullExitRejected() (gas: 844964)
-[PASS] test_TC_H09_twoNewcomersSameBlock() (gas: 1492079)
-[PASS] test_TC_H10_listedSharesStayWithSeller() (gas: 622027)
-[PASS] test_TC_H11_unregisteredBuyer() (gas: 632600)
-[PASS] test_TC_H12_H13_capBounds() (gas: 1307445)
-[PASS] test_TC_H14_directTransferBetweenHoldersDisabled() (gas: 165182)
-[PASS] test_TC_H17_H18_genesisValidation() (gas: 43653270)
-[PASS] test_TC_H20_expiredKycCanSellNotBuy() (gas: 1263241)
-[PASS] test_TC_H21_walletLimit() (gas: 1100095)
-[PASS] test_checkpoints_andHoldersAt() (gas: 1271468)
-[PASS] test_genesis_rejectsSameInvestorTwice() (gas: 27985773)
-[PASS] test_pause_blocksTradesNotCancel() (gas: 928371)
-[PASS] test_registry_rejectsReservedAndDuplicateIds() (gas: 130027)
-[PASS] test_suspendedOrEstateCannotTrade() (gas: 745080)
-Suite result: ok. 21 passed; 0 failed; 0 skipped; finished in 1.58s (1.52s CPU time)
-
-Ran 14 tests for test/Bids.t.sol:BidRofrTest
-[PASS] testFuzz_allocationWithBidder(uint256,uint256,uint256,bool) (runs: 1000, μ: 1851139, ~: 1884076)
-Logs:
-
-[PASS] test_allOrNoneNeverSplits() (gas: 6052501)
-[PASS] test_allPreempted_bidderRefunded() (gas: 1782624)
-[PASS] test_bidderFrozenDuringNotice() (gas: 1906060)
-[PASS] test_bidderInDebtDuringNotice() (gas: 1464777)
-[PASS] test_bidderWhoIsHolderSharesProRata() (gas: 1653470)
-[PASS] test_navMovesDuringNotice_refundsEveryone() (gas: 1509547)
-[PASS] test_neitherSideCanWithdrawDuringNotice() (gas: 1449333)
-[PASS] test_notSettledInTime_refundsEveryone() (gas: 1148478)
-[PASS] test_noticeStartsWhenSellerResponds() (gas: 1395340)
-[PASS] test_partPreempted_restGoesToBidder() (gas: 1717846)
-[PASS] test_sellerFrozenDuringNotice() (gas: 1553280)
-[PASS] test_switchAppliesAtResponse() (gas: 1289130)
-[PASS] test_tokenPauseOnlyDelays() (gas: 1441256)
-Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 4.42s (4.43s CPU time)
-
-Ran 18 tests for test/NavOracle.t.sol:NavOracleTest
-[PASS] testFuzz_band(uint256,uint256,uint256) (runs: 1000, μ: 509723, ~: 512781)
-Logs:
-
-[PASS] test_TC_P01_P02_boundaries() (gas: 1014223)
-[PASS] test_TC_P03_P04_rounding() (gas: 758447)
-[PASS] test_TC_P05_P06_P07_navMovesOrders() (gas: 2102566)
-[PASS] test_TC_P08_neverRevives() (gas: 1071065)
-[PASS] test_TC_P09_P10_noticePeriodHalts() (gas: 1033913)
-[PASS] test_TC_P11_P12_expiry() (gas: 976225)
-[PASS] test_TC_P13_bandChange() (gas: 1188999)
-[PASS] test_TC_P14_roleSeparation() (gas: 50562)
-[PASS] test_TC_P16_P17_unusable() (gas: 794044)
-[PASS] test_TC_P18_bandLimits() (gas: 546757)
-[PASS] test_TC_P18_defaultAndMaxBand() (gas: 2043492)
-[PASS] test_TC_P20_tradesDoNotMoveNav() (gas: 662337)
-[PASS] test_TC_P21_noNavNoTrading() (gas: 28394863)
-[PASS] test_auditorSignatureRequired() (gas: 204183)
-[PASS] test_projectionEqualsSync() (gas: 659485)
-[PASS] test_reportReplayRejected_andCutoffMonotonic() (gas: 610587)
-[PASS] test_reviewerCanWithdrawDuringNotice() (gas: 469450)
-Suite result: ok. 18 passed; 0 failed; 0 skipped; finished in 791.55ms (784.64ms CPU time)
+Suite result: ok. 13 passed; 0 failed; 0 skipped; finished in 59.70ms (52.84ms CPU time)
 
 Ran 18 tests for test/Bids.t.sol:BidTest
-[PASS] testFuzz_outOfBandBidRejected(uint256,uint256) (runs: 1000, μ: 388572, ~: 388456)
+[PASS] testFuzz_outOfBandBidRejected(uint256,uint256) (runs: 1000, μ: 392386, ~: 392286)
 Logs:
 
-[PASS] testFuzz_sellToBid(uint256,uint256,uint256,uint256) (runs: 1000, μ: 1382418, ~: 1391761)
+[PASS] testFuzz_sellToBid(uint256,uint256,uint256,uint256) (runs: 1000, μ: 1393937, ~: 1403779)
 Logs:
 
-[PASS] test_bidExpiryBoundary() (gas: 1121559)
-[PASS] test_bidFilledClosesBid() (gas: 1451673)
-[PASS] test_bidInputs() (gas: 1428870)
-[PASS] test_bidLocksFunds_partialFillsThenCancel() (gas: 1170657)
-[PASS] test_bidPriceBoundsCheckedTwice() (gas: 1406013)
-[PASS] test_bidderLosesEligibilityBeforeSale() (gas: 1290971)
-[PASS] test_bidderMustBeEligible() (gas: 1145900)
-[PASS] test_bidsAndSalesShareOrderLimit() (gas: 6897510)
-[PASS] test_freezeCancelsBids() (gas: 744779)
-[PASS] test_noBidDuringNavNotice() (gas: 723005)
+[PASS] test_bidExpiryBoundary() (gas: 1133886)
+[PASS] test_bidFilledClosesBid() (gas: 1462918)
+[PASS] test_bidInputs() (gas: 1444647)
+[PASS] test_bidLocksFunds_partialFillsThenCancel() (gas: 1184865)
+[PASS] test_bidPriceBoundsCheckedTwice() (gas: 1421293)
+[PASS] test_bidderLosesEligibilityBeforeSale() (gas: 768993)
+[PASS] test_bidderMustBeEligible() (gas: 1152427)
+[PASS] test_bidsAndSalesShareOrderLimit() (gas: 6959987)
+[PASS] test_freezeCancelsBids() (gas: 751306)
+[PASS] test_noBidDuringNavNotice() (gas: 735798)
 [PASS] test_onlyCorporateActionsVoidBids() (gas: 78007)
-[PASS] test_pauseStopsBidsButNotCancel() (gas: 525086)
-[PASS] test_reentrancyThroughSettlement() (gas: 1637411)
-[PASS] test_sellInputs() (gas: 1894954)
-[PASS] test_sidesCannotBeMixed() (gas: 1005402)
-[PASS] test_splitVoidsBidsOfNonHolders() (gas: 2379806)
-Suite result: ok. 18 passed; 0 failed; 0 skipped; finished in 5.41s (5.42s CPU time)
-
-Ran 14 tests for test/Dividend.t.sol:DividendTest
-[PASS] testFuzz_noOverIssue(uint256,uint256,uint256) (runs: 1000, μ: 30033299, ~: 30044975)
-Logs:
-
-[PASS] test_TC_D01_D14_remainderCarriesOver() (gas: 1557968)
-[PASS] test_TC_D02_exactSplit() (gas: 29949882)
-[PASS] test_TC_D03_recordTimeBoundary() (gas: 1264183)
-[PASS] test_TC_D04_listedSharesStillCount() (gas: 1308422)
-[PASS] test_TC_D05_noDoubleClaim() (gas: 980161)
-[PASS] test_TC_D06_frozenSkippedThenClaims() (gas: 1348310)
-[PASS] test_TC_D07_D12_walletsAndReplacement() (gas: 1600971)
-[PASS] test_TC_D08_sellAfterSnapshot() (gas: 30207952)
-[PASS] test_TC_D09_fundingMustMatch() (gas: 677058)
-[PASS] test_TC_D10_D13_exDividendAndCancel() (gas: 1752392)
-[PASS] test_TC_D11_tooSmall() (gas: 123273)
-[PASS] test_TC_P19_includedAdjustments() (gas: 1211226)
-[PASS] test_cancelBeforeSnapshot_resumesTrading() (gas: 848916)
-Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 8.68s (8.72s CPU time)
+[PASS] test_pauseStopsBidsButNotCancel() (gas: 533399)
+[PASS] test_reentrancyThroughSettlement() (gas: 1648928)
+[PASS] test_sellInputs() (gas: 1916928)
+[PASS] test_sidesCannotBeMixed() (gas: 1016739)
+[PASS] test_splitVoidsBidsOfNonHolders() (gas: 2396312)
+Suite result: ok. 18 passed; 0 failed; 0 skipped; finished in 2.44s (2.48s CPU time)
 
 Ran 6 tests for test/Permissions.t.sol:PermissionsTest
 [PASS] test_cannotReinitialize() (gas: 1695211)
 [PASS] test_contractRolesHeldOnlyByContracts() (gas: 330944)
-[PASS] test_everyRestrictedFunctionRejectsOutsider() (gas: 506704836)
+[PASS] test_everyRestrictedFunctionRejectsOutsider() (gas: 526816605)
 Logs:
-  restricted functions: 76
+  restricted functions: 77
 
 [PASS] test_grantingRolesNeedsDelay() (gas: 21012)
 [PASS] test_separationEnforcedAtDeployment() (gas: 37040)
 [PASS] test_upgradeNeeds48Hours_andKeepsState() (gas: 5389474)
-Suite result: ok. 6 passed; 0 failed; 0 skipped; finished in 3.68s (3.66s CPU time)
+Suite result: ok. 6 passed; 0 failed; 0 skipped; finished in 3.13s (3.12s CPU time)
 
-Ran 12 test suites in 8.94s (31.21s CPU time): 160 tests passed, 0 failed, 0 skipped (160 total tests)
+Ran 14 tests for test/Dividend.t.sol:DividendTest
+[PASS] testFuzz_noOverIssue(uint256,uint256,uint256) (runs: 1000, μ: 30591837, ~: 30604064)
+Logs:
+
+[PASS] test_TC_D01_D14_remainderCarriesOver() (gas: 1560560)
+[PASS] test_TC_D02_exactSplit() (gas: 30508970)
+[PASS] test_TC_D03_recordTimeBoundary() (gas: 1274100)
+[PASS] test_TC_D04_listedSharesStillCount() (gas: 1315390)
+[PASS] test_TC_D05_noDoubleClaim() (gas: 982359)
+[PASS] test_TC_D06_frozenSkippedThenClaims() (gas: 1350508)
+[PASS] test_TC_D07_D12_walletsAndReplacement() (gas: 1603169)
+[PASS] test_TC_D08_sellAfterSnapshot() (gas: 30770779)
+[PASS] test_TC_D09_fundingMustMatch() (gas: 679256)
+[PASS] test_TC_D10_D13_exDividendAndCancel() (gas: 1763320)
+[PASS] test_TC_D11_tooSmall() (gas: 123273)
+[PASS] test_TC_P19_includedAdjustments() (gas: 1217160)
+[PASS] test_cancelBeforeSnapshot_resumesTrading() (gas: 855266)
+Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 6.44s (6.46s CPU time)
+
+Ran 12 test suites in 6.44s (21.84s CPU time): 172 tests passed, 0 failed, 0 skipped (172 total tests)
 
 == forge test --match-contract Invariants ==
 Ran 5 tests for test/Invariants.t.sol:InvariantsTest
@@ -233,16 +247,16 @@ Ran 5 tests for test/Invariants.t.sol:InvariantsTest
 [PASS] invariant_holderCap() (runs: 128, calls: 16384, reverts: 0)
 [PASS] invariant_supplyAndEncumbrances() (runs: 128, calls: 16384, reverts: 0)
 [PASS] invariant_tradesLegal_noPanic() (runs: 128, calls: 16384, reverts: 0)
-Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 164.64s (499.60s CPU time)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 166.24s (563.08s CPU time)
 
 == forge coverage --no-match-contract Invariants ==
-| src/CaseController.sol      | 96.45% (163/169)   | 93.67% (207/221)   | 74.47% (35/47)   | 96.67% (29/30)   |
+| src/CaseController.sol      | 96.47% (164/170)   | 93.72% (209/223)   | 75.00% (36/48)   | 96.67% (29/30)   |
 | src/CashVoucher.sol         | 94.70% (125/132)   | 90.07% (136/151)   | 40.91% (9/22)    | 93.33% (28/30)   |
 | src/CorporateActions.sol    | 98.80% (82/83)     | 96.80% (121/125)   | 66.67% (8/12)    | 100.00% (12/12)  |
 | src/DividendDistributor.sol | 97.35% (110/113)   | 95.95% (142/148)   | 76.00% (19/25)   | 94.44% (17/18)   |
 | src/IdentityRegistry.sol    | 98.00% (98/100)    | 88.80% (111/125)   | 42.11% (8/19)    | 95.83% (23/24)   |
-| src/NavOracle.sol           | 92.71% (178/192)   | 91.80% (235/256)   | 70.45% (31/44)   | 92.86% (26/28)   |
+| src/NavOracle.sol           | 95.63% (219/229)   | 93.79% (287/306)   | 75.00% (42/56)   | 94.29% (33/35)   |
 | src/SettlementAccounts.sol  | 100.00% (4/4)      | 100.00% (4/4)      | 100.00% (0/0)    | 100.00% (2/2)    |
-| src/ShareExchange.sol       | 96.64% (345/357)   | 96.23% (485/504)   | 85.54% (71/83)   | 92.68% (38/41)   |
+| src/ShareExchange.sol       | 96.77% (360/372)   | 96.60% (512/530)   | 87.64% (78/89)   | 92.86% (39/42)   |
 | src/ShareToken.sol          | 97.17% (275/283)   | 92.56% (361/390)   | 63.24% (43/68)   | 94.44% (51/54)   |
-合计(只计 src):行 96.30%,语句 93.66%,分支 70.00%,函数 94.56%
+合计(只计 src):行 96.70%,语句 94.06%,分支 71.68%,函数 94.74%
