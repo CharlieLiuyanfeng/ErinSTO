@@ -14,7 +14,8 @@ import {IShareToken} from "./interfaces/IShareToken.sol";
 /// @notice 不变量:
 ///         1. 每笔成交价都在成交时的 NAV 区间内,且挂单以来从未越界
 ///         2. 付款与过户在同一笔交易内完成,否则整体回滚
-///         3. 有效挂单的剩余数量 = 股权代币里对应的锁定数量
+///         3. 有效卖单的剩余数量 = 股权代币里对应的锁定数量
+///         4. 有效买单的剩余数量 × 单价,加上由它产生、尚未交割的卖单金额 = 结算层里该买单锁定的资金
 /// @dev 本合约不持有股份或资金。数量限制防止有人用大量小额挂单使冻结或换钱包超出区块 Gas 上限。
 contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     using EnumerableSet for EnumerableSet.UintSet;
@@ -23,6 +24,8 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     uint64 public constant MAX_ROFR_NOTICE = 30 days;
     uint256 public constant MAX_ACTIVE_ORDERS = 20;
     uint256 public constant MAX_ACTIVE_SUBSCRIPTIONS = 50;
+    /// @dev 响应买单的卖单在通知期结束后须在此期限内交割,超过即失效并退回双方
+    uint64 public constant BID_SETTLE_WINDOW = 7 days;
 
     IIdentityRegistry public immutable registry;
     IShareToken public immutable shareToken;
@@ -43,6 +46,10 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     mapping(uint256 orderId => uint256) private _subscribers;
     mapping(bytes32 investorId => EnumerableSet.UintSet) private _activeOrders;
     mapping(bytes32 investorId => EnumerableSet.UintSet) private _activeSubscriptions;
+    /// @notice 编号不大于此值的未结束买单已作废
+    uint256 public voidedBidsUpTo;
+    /// @dev 该股东作为买单挂单人时,编号不大于此值的待交割卖单不再卖给他(冻结、换钱包后不恢复)
+    mapping(bytes32 investorId => uint256) private _purchasesVoidedUpTo;
 
     event TradingPaused(address indexed by);
     event TradingResumed(address indexed by);
@@ -86,43 +93,51 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         if (openDuration == 0 || openDuration > MAX_OPEN_DURATION) revert InvalidDuration(openDuration);
         bytes32 seller = registry.investorIdOf(msg.sender);
         if (designatedBuyer != bytes32(0) && designatedBuyer == seller) revert SelfTrade(seller);
-        if (_activeOrders[seller].length() >= MAX_ACTIVE_ORDERS) revert TooManyActiveOrders(seller);
-
-        oracle.sync(); // 先落库到期版本,使记录的版本号确定
-        oracle.requirePriceInBand(price); // 第一次价格校验
-
-        orderId = ++orderCount;
-        uint64 rofrEndsAt = _rofrEnabled ? uint64(block.timestamp) + _rofrNotice : 0;
-        uint64 expiresAt = (_rofrEnabled ? rofrEndsAt : uint64(block.timestamp)) + openDuration;
-        _orders[orderId] = Order({
-            seller: msg.sender,
-            designatedBuyer: designatedBuyer,
-            amount: amount,
-            remaining: amount,
-            price: price,
-            priceVersion: oracle.currentVersion(),
-            rofrEndsAt: rofrEndsAt,
-            expiresAt: expiresAt,
-            allOrNone: allOrNone,
-            settlement: settlement
-        });
-        _status[orderId] = _rofrEnabled ? OrderStatus.Rofr : OrderStatus.Open;
-        _activeOrders[seller].add(orderId);
-        if (_rofrEnabled) _recordParties(orderId, seller);
-        emit OrderCreated(orderId, msg.sender, designatedBuyer, amount, price, rofrEndsAt, expiresAt, allOrNone);
-
-        shareToken.lockShares(_shareLock(orderId), msg.sender, amount); // 资格、冻结与可用余额在此校验
+        _checkNewOrder(seller, price); // 第一次价格校验
+        Order memory o;
+        o.designatedBuyer = designatedBuyer;
+        (o.amount, o.price, o.allOrNone, o.settlement) = (amount, price, allOrNone, settlement);
+        orderId = _openSale(o, seller, openDuration);
     }
 
-    /// @notice 卖方任一未停用的钱包都可撤单;暂停期间也可撤
+    /// @notice 资金在挂单时全额锁定。优先购买在有股东响应时才开始
+    function createBid(uint256 amount, uint256 price, uint64 openDuration, bool allOrNone)
+        external
+        nonReentrant
+        whenTrading
+        returns (uint256 orderId)
+    {
+        if (amount == 0 || amount > shareToken.totalSupply()) revert InvalidQuantity(amount);
+        if (openDuration == 0 || openDuration > MAX_OPEN_DURATION) revert InvalidDuration(openDuration);
+        bytes32 buyer = registry.investorIdOf(msg.sender);
+        if (!registry.canSend(msg.sender) || !registry.canReceive(msg.sender) || shareToken.isInvestorFrozen(buyer)) {
+            revert BuyerNotEligible(msg.sender);
+        }
+        _checkNewOrder(buyer, price); // 第一次价格校验
+
+        orderId = ++orderCount;
+        Order storage o = _orders[orderId];
+        (o.maker, o.side, o.settlement) = (msg.sender, Side.Buy, settlement);
+        (o.amount, o.remaining, o.price, o.allOrNone) = (amount, amount, price, allOrNone);
+        o.priceVersion = oracle.currentVersion();
+        o.expiresAt = uint64(block.timestamp) + openDuration;
+        _status[orderId] = OrderStatus.Open;
+        _activeOrders[buyer].add(orderId);
+        emit BidCreated(orderId, msg.sender, amount, price, o.expiresAt, allOrNone);
+
+        ISettlement(o.settlement).lockFunds(_fundsLock(orderId, buyer), buyer, amount * price); // 可用余额与欠款在此校验
+    }
+
+    /// @notice 挂单人任一未停用的钱包都可撤单;暂停期间也可撤
     function cancelOrder(uint256 orderId) external nonReentrant {
         OrderStatus status = _status[orderId];
         if (status != OrderStatus.Rofr && status != OrderStatus.Open) revert OrderNotActive(orderId, status);
-        bytes32 seller = registry.investorIdOf(_orders[orderId].seller);
-        if (registry.investorIdOf(msg.sender) != seller || !registry.canSend(msg.sender)) revert NotSeller(orderId);
+        bytes32 maker = registry.investorIdOf(_orders[orderId].maker);
+        if (registry.investorIdOf(msg.sender) != maker || !registry.canSend(msg.sender)) revert NotSeller(orderId);
         // 已到期或越界的挂单不受此限,撤销时退回全部认购款
-        if (_subscribers[orderId] != 0 && orderStatus(orderId) == OrderStatus.Rofr) {
-            revert RofrHasSubscriptions(orderId);
+        if (orderStatus(orderId) == OrderStatus.Rofr) {
+            if (_orders[orderId].bidId != 0) revert SaleCommitted(orderId); // 买方资金已为这笔交易锁定
+            if (_subscribers[orderId] != 0) revert RofrHasSubscriptions(orderId);
         }
         _close(orderId, OrderStatus.Cancelled);
     }
@@ -137,6 +152,13 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         for (uint256 i; i < orders.length; ++i) {
             _close(orders[i], OrderStatus.Cancelled);
         }
+        // 他的买单已有股东响应的部分,只作标记:其他股东的优先认购照常分配,剩余在分配时退回双方
+        _purchasesVoidedUpTo[investorId] = orderCount;
+    }
+
+    function voidOpenBids() external restricted {
+        voidedBidsUpTo = orderCount;
+        emit OpenBidsVoided(orderCount);
     }
 
     function closeInvalidOrders(uint256[] calldata orderIds) external nonReentrant {
@@ -157,10 +179,11 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         if (status == OrderStatus.Rofr) revert RofrActive(orderId);
         if (status != OrderStatus.Open) revert OrderNotActive(orderId, status);
         Order storage o = _orders[orderId];
+        if (o.side != Side.Sell) revert WrongSide(orderId);
         oracle.requirePriceInBand(o.price); // 第二次价格校验
 
         bytes32 buyer = registry.investorIdOf(msg.sender);
-        bytes32 seller = registry.investorIdOf(o.seller);
+        bytes32 seller = registry.investorIdOf(o.maker);
         if (buyer == bytes32(0)) revert BuyerNotEligible(msg.sender);
         if (buyer == seller) revert SelfTrade(buyer);
         if (o.designatedBuyer != bytes32(0) && o.designatedBuyer != buyer) revert NotDesignatedBuyer(orderId);
@@ -174,6 +197,61 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
 
         ISettlement(o.settlement).pay(buyer, seller, payment, bytes32(orderId));
         shareToken.settleLocked(_shareLock(orderId), msg.sender, amount); // 白名单、冻结与 50 人名额在此校验
+    }
+
+    function sellToBid(uint256 bidId, uint256 amount) external nonReentrant whenTrading returns (uint256 saleId) {
+        OrderStatus status = orderStatus(bidId); // 含到期、历史越界与作废
+        if (status != OrderStatus.Open) revert OrderNotActive(bidId, status);
+        Order storage bid = _orders[bidId];
+        if (bid.side != Side.Buy) revert WrongSide(bidId);
+        bytes32 seller = registry.investorIdOf(msg.sender);
+        bytes32 buyer = registry.investorIdOf(bid.maker);
+        if (seller == buyer) revert SelfTrade(seller);
+        if (amount == 0 || amount > bid.remaining) revert InvalidQuantity(amount);
+        if (bid.allOrNone && amount != bid.remaining) revert PartialFillNotAllowed(bidId);
+        _checkNewOrder(seller, bid.price); // 第二次价格校验
+        if (ISettlement(bid.settlement).isBlocked(buyer)) revert BuyerNotEligible(bid.maker);
+
+        bid.remaining -= amount;
+        if (bid.remaining == 0) _finish(bidId, OrderStatus.Filled);
+        Order memory o;
+        (o.designatedBuyer, o.bidId, o.settlement) = (buyer, bidId, bid.settlement);
+        (o.amount, o.price, o.allOrNone) = (amount, bid.price, bid.allOrNone);
+        emit BidAccepted(bidId, orderCount + 1, msg.sender, amount);
+        saleId = _openSale(o, seller, BID_SETTLE_WINDOW);
+
+        // 买方资格、冻结与 50 人名额:先查一次,不让注定不能交割的股份白白锁定
+        IShareToken.TransferCode code = shareToken.checkSettlement(_shareLock(saleId), bid.maker, amount);
+        if (code != IShareToken.TransferCode.Ok) {
+            revert IShareToken.TransferRejected(code, msg.sender, bid.maker, amount);
+        }
+        if (_status[saleId] == OrderStatus.Open) _deliverToBidder(saleId, _orders[saleId]);
+    }
+
+    /// @dev 把响应买单的卖单剩余部分卖给买方。买方已不合格或名额已满时退回双方,不影响已分配的优先认购
+    function _deliverToBidder(uint256 saleId, Order storage o) private {
+        uint256 amount = o.remaining;
+        if (amount == 0) return _finish(saleId, OrderStatus.Filled);
+        bytes32 buyer = o.designatedBuyer;
+        address wallet = _orders[o.bidId].maker;
+        if (!_canBidderBuy(saleId, o, amount)) return _close(saleId, OrderStatus.Cancelled);
+
+        uint256 payment = amount * o.price;
+        o.remaining = 0;
+        _finish(saleId, OrderStatus.Filled);
+        emit OrderFilled(saleId, wallet, oracle.currentVersion(), amount, o.price, payment);
+        ISettlement(o.settlement)
+            .payLocked(_fundsLock(o.bidId, buyer), registry.investorIdOf(o.maker), payment, bytes32(saleId));
+        shareToken.settleLocked(_shareLock(saleId), wallet, amount); // 白名单、冻结与 50 人名额在此校验
+    }
+
+    /// @dev 代币暂停时返回 true,由 settleLocked 回滚,恢复后可重试
+    function _canBidderBuy(uint256 saleId, Order storage o, uint256 amount) private view returns (bool) {
+        bytes32 buyer = o.designatedBuyer;
+        if (saleId <= _purchasesVoidedUpTo[buyer] || ISettlement(o.settlement).isBlocked(buyer)) return false;
+        IShareToken.TransferCode code =
+            shareToken.checkSettlement(_shareLock(saleId), _orders[o.bidId].maker, amount);
+        return code == IShareToken.TransferCode.Ok || code == IShareToken.TransferCode.Paused;
     }
 
     // ---------------------------------------------------------------- 优先认购
@@ -228,6 +306,16 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         if (total != 0) oracle.requirePriceInBand(o.price);
 
         o.remaining -= total;
+        if (o.bidId != 0) {
+            oracle.requirePriceInBand(o.price); // 剩余部分在同一笔交易里卖给买方,没有人认购时也要校验
+            // 被优先认购的部分不再卖给买方,资金随即解冻
+            if (total != 0) {
+                ISettlement(o.settlement).releaseFunds(_fundsLock(o.bidId, o.designatedBuyer), total * o.price);
+            }
+            _settleAllocation(orderId, o, allocation);
+            _deliverToBidder(orderId, o);
+            return;
+        }
         if (o.remaining == 0) {
             _finish(orderId, OrderStatus.Filled);
         } else {
@@ -238,7 +326,7 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     }
 
     function _settleAllocation(uint256 orderId, Order storage o, uint256[] memory allocation) private {
-        bytes32 seller = registry.investorIdOf(o.seller);
+        bytes32 seller = registry.investorIdOf(o.maker);
         uint256 version = oracle.currentVersion();
         _subscribers[orderId] = 0;
         for (uint256 i; i < allocation.length; ++i) {
@@ -263,7 +351,8 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
     }
 
     /// @dev 说明书 T-12:不超额则全部满足;超额按通知期开始时的持仓比例逐轮向下取整,
-    ///      每人不超过认购量,零头按持仓从多到少各给 1 枚,持仓相同时按股东编号从小到大
+    ///      每人不超过认购量,零头按持仓从多到少各给 1 枚,持仓相同时按股东编号从小到大。
+    ///      买单的挂单人也是老股东时,视为认购全部数量参与分配,结果不含他的部分,由 _deliverToBidder 一并交割
     function _allocation(uint256 orderId, Order storage o) private view returns (uint256[] memory result) {
         uint256 n = _parties[orderId].length;
         result = new uint256[](n);
@@ -271,18 +360,35 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         uint256[] memory weight = new uint256[](n);
         bytes32[] memory ids = new bytes32[](n);
         uint256 demand;
+        uint256 bidder = type(uint256).max;
         for (uint256 i; i < n; ++i) {
             RofrParty storage party = _parties[orderId][i];
-            if (party.subscribed == 0 || !_isEligible(o, party)) continue;
-            want[i] = party.subscribed;
+            uint256 wanted = party.subscribed;
+            if (o.bidId != 0 && party.investorId == o.designatedBuyer) {
+                // 须全部成交的买单不与他人分割:其他股东合起来买下全部,否则全部归买方
+                if (o.allOrNone || orderId <= _purchasesVoidedUpTo[party.investorId]) continue;
+                (wanted, bidder) = (o.amount, i);
+            }
+            if (wanted == 0 || !_isEligible(o, party)) continue;
+            want[i] = wanted;
             weight[i] = party.holding;
             ids[i] = party.investorId;
-            demand += party.subscribed;
+            demand += wanted;
         }
         if (o.allOrNone && demand < o.amount) return result;
-        if (demand <= o.amount) return want;
+        if (demand <= o.amount) result = want;
+        else _proRata(result, want, weight, ids, o.amount);
+        if (bidder != type(uint256).max) result[bidder] = 0;
+    }
 
-        uint256 left = o.amount;
+    function _proRata(
+        uint256[] memory result,
+        uint256[] memory want,
+        uint256[] memory weight,
+        bytes32[] memory ids,
+        uint256 left
+    ) private pure {
+        uint256 n = result.length;
         while (left != 0) {
             uint256 weightSum;
             for (uint256 i; i < n; ++i) {
@@ -345,10 +451,16 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
 
     function _recordParties(uint256 orderId, bytes32 seller) private {
         bytes32[] memory ids = shareToken.holders();
+        bytes32 bidder = _orders[orderId].bidId == 0 ? bytes32(0) : _orders[orderId].designatedBuyer;
         for (uint256 i; i < ids.length; ++i) {
             if (ids[i] == seller) continue;
             _parties[orderId].push(RofrParty(ids[i], shareToken.balanceOfInvestor(ids[i]), address(0), 0, false));
             _partyIndex[orderId][ids[i]] = _parties[orderId].length;
+            if (ids[i] == bidder) {
+                RofrParty storage party = _parties[orderId][_parties[orderId].length - 1];
+                (party.wallet, party.responded) = (_orders[_orders[orderId].bidId].maker, true);
+                ++_responses[orderId];
+            }
         }
     }
 
@@ -378,6 +490,7 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         OrderStatus status = _status[orderId];
         if (status != OrderStatus.Rofr && status != OrderStatus.Open) return status;
         Order storage o = _orders[orderId];
+        if (o.side == Side.Buy && orderId <= voidedBidsUpTo) return OrderStatus.Cancelled;
         if (!oracle.isPriceValidSince(o.price, o.priceVersion)) return OrderStatus.ExpiredOutOfBand;
         if (block.timestamp >= o.expiresAt) return OrderStatus.Expired;
         return status;
@@ -416,7 +529,32 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
 
     // ---------------------------------------------------------------- 内部
 
-    /// @dev 写入终态,解锁未成交股份,退回全部未分配认购
+    function _checkNewOrder(bytes32 maker, uint256 price) private {
+        if (_activeOrders[maker].length() >= MAX_ACTIVE_ORDERS) revert TooManyActiveOrders(maker);
+        oracle.sync(); // 先落库到期版本,使记录的版本号确定
+        oracle.requirePriceInBand(price);
+    }
+
+    /// @dev 登记卖单并锁定股份。调用前须先 _checkNewOrder;o 只需填买卖双方约定的内容
+    function _openSale(Order memory o, bytes32 seller, uint64 openDuration) private returns (uint256 orderId) {
+        orderId = ++orderCount;
+        o.maker = msg.sender;
+        o.remaining = o.amount;
+        o.priceVersion = oracle.currentVersion();
+        o.rofrEndsAt = _rofrEnabled ? uint64(block.timestamp) + _rofrNotice : 0;
+        o.expiresAt = (_rofrEnabled ? o.rofrEndsAt : uint64(block.timestamp)) + openDuration;
+        _orders[orderId] = o;
+        _status[orderId] = _rofrEnabled ? OrderStatus.Rofr : OrderStatus.Open;
+        _activeOrders[seller].add(orderId);
+        if (_rofrEnabled) _recordParties(orderId, seller);
+        emit OrderCreated(
+            orderId, msg.sender, o.designatedBuyer, o.amount, o.price, o.rofrEndsAt, o.expiresAt, o.allOrNone
+        );
+
+        shareToken.lockShares(_shareLock(orderId), msg.sender, o.amount); // 资格、冻结与可用余额在此校验
+    }
+
+    /// @dev 写入终态,解锁未成交的股份或资金,退回全部未分配认购
     function _close(uint256 orderId, OrderStatus status) private {
         Order storage o = _orders[orderId];
         if (_subscribers[orderId] != 0) {
@@ -428,14 +566,22 @@ contract ShareExchange is IShareExchange, AccessManaged, ReentrancyGuard {
         uint256 unlocked = o.remaining;
         o.remaining = 0;
         _status[orderId] = status;
-        _activeOrders[registry.investorIdOf(o.seller)].remove(orderId);
+        bytes32 maker = registry.investorIdOf(o.maker);
+        _activeOrders[maker].remove(orderId);
         emit OrderClosed(orderId, status, unlocked);
+        if (o.side == Side.Buy) {
+            ISettlement(o.settlement).releaseFunds(_fundsLock(orderId, maker), unlocked * o.price);
+            return;
+        }
+        if (o.bidId != 0) {
+            ISettlement(o.settlement).releaseFunds(_fundsLock(o.bidId, o.designatedBuyer), unlocked * o.price);
+        }
         shareToken.unlockShares(_shareLock(orderId), unlocked);
     }
 
     function _finish(uint256 orderId, OrderStatus status) private {
         _status[orderId] = status;
-        _activeOrders[registry.investorIdOf(_orders[orderId].seller)].remove(orderId);
+        _activeOrders[registry.investorIdOf(_orders[orderId].maker)].remove(orderId);
         emit OrderClosed(orderId, status, 0);
     }
 

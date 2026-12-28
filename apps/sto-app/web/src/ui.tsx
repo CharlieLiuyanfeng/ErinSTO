@@ -52,6 +52,10 @@ export const toLocal = (ts: number) => { const d = new Date(ts * 1000); return n
 
 // ---------- 组件 ----------
 export const Tag = ({ c = '', children }: { c?: string; children: ReactNode }) => <span className={'tag ' + c}>{children}</span>;
+/** 挂单类型：颜色之外也写明文字 */
+export const Side = ({ v }: { v: 'buy' | 'sell' }) => <Tag c={v}>{v === 'buy' ? '买入' : '卖出'}</Tag>;
+export const Seg = ({ label, options, value, set }: { label: string; options: [string, string][]; value: string; set: (v: string) => void }) =>
+  <div className="seg" role="group" aria-label={label}>{options.map(([k, t]) => <button key={k} type="button" aria-pressed={k === value} onClick={() => set(k)}>{t}</button>)}</div>;
 export const Figs = ({ items }: { items: [string, ReactNode, ReactNode?][] }) => <div className="figs">{items.map(([k, v, s]) => <div key={k}><span>{k}</span><b>{v}</b>{s && <small>{s}</small>}</div>)}</div>;
 export const Facts = ({ items }: { items: [string, ReactNode][] }) => <dl>{items.map(([k, v], i) => <div key={i}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 /** 股东门户在窄屏上把每行改排成一张卡片（见 app.css）。列多的表在平板宽度就改排；role 用来在改排后保留表格语义 */
@@ -104,7 +108,7 @@ const upload = async (f: File) => {
 };
 
 export interface ActProps {
-  label: string; title: string; url: string; fields?: FieldDef[]; facts?: [string, ReactNode][] | ((v: any) => [string, ReactNode][]); note?: ReactNode;
+  label: string; title: string; url: string; /** 用函数时可随已填内容变化，但各项的初始值只在打开时取一次 */ fields?: FieldDef[] | ((v: any) => FieldDef[]); facts?: [string, ReactNode][] | ((v: any) => [string, ReactNode][]); note?: ReactNode;
   body?: (v: any) => any; pin?: boolean; done?: string | ((r: any) => string); kind?: '' | 'ghost' | 'danger'; small?: boolean; submit?: string; disabled?: boolean;
 }
 /** 按钮加确认对话框。签名类操作必须再输一次交易密码 */
@@ -112,9 +116,11 @@ export function Act(p: ActProps) {
   const [open, setOpen] = useState(false);
   return <><button type="button" disabled={p.disabled} className={`b ${p.kind ?? ''} ${p.small === false ? '' : 'sm'}`} onClick={() => setOpen(true)}>{p.label}</button>{open && <ActDialog {...p} close={() => setOpen(false)} />}</>;
 }
+const fieldsOf = (p: ActProps, v: any) => typeof p.fields === 'function' ? p.fields(v) : p.fields ?? [];
 function ActDialog(p: ActProps & { close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), key = useRef(newKey());
-  const [v, setV] = useState<any>(() => Object.fromEntries((p.fields ?? []).map((f) => [f.name, f.value ?? (f.type === 'check' ? false : f.type === 'select' ? f.options![0]?.[0] ?? '' : '')])));
+  const [v, setV] = useState<any>(() => Object.fromEntries(fieldsOf(p, {}).map((f) => [f.name, f.value ?? (f.type === 'check' ? false : f.type === 'select' ? f.options![0]?.[0] ?? '' : '')])));
+  const fields = fieldsOf(p, v);
   const [pin, setPin] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('');
   useEffect(() => { ref.current?.showModal(); }, []);
   const go = async (e: FormEvent) => {
@@ -122,7 +128,7 @@ function ActDialog(p: ActProps & { close: () => void }) {
     setBusy(true); setErr('');
     try {
       const x: any = { ...v };
-      for (const f of p.fields ?? []) if (f.type === 'file') x[f.name] = v[f.name] ? await upload(v[f.name]) : undefined;
+      for (const f of fields) if (f.type === 'file') x[f.name] = v[f.name] ? await upload(v[f.name]) : undefined;
       const r = await postJson(p.url, { ...(p.body ? p.body(x) : x), ...(p.pin === false ? {} : { pin }) }, key.current);
       window.dispatchEvent(new Event('changed'));
       toast(typeof p.done === 'function' ? p.done(r) : p.done ?? '已完成');
@@ -132,7 +138,7 @@ function ActDialog(p: ActProps & { close: () => void }) {
   const facts = typeof p.facts === 'function' ? p.facts(v) : p.facts;
   return <dialog ref={ref} onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={p.close}><form onSubmit={go}>
     <h2>{p.title}</h2>{p.note && <p className="mute">{p.note}</p>}
-    {(p.fields ?? []).map((f) => <Field key={f.name} f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />)}
+    {fields.map((f) => <Field key={f.name} f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />)}
     {facts && facts.length > 0 && <Facts items={facts} />}
     {p.pin !== false && <Field f={{ name: 'pin', label: '交易密码', type: 'pin', hint: '6 位数字，用于确认本次签名' }} v={pin} set={setPin} />}
     {err && <p className="err" role="alert">{err}</p>}

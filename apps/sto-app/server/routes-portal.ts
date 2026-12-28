@@ -8,7 +8,7 @@ import { fail } from './errors.ts';
 import { company } from './init.ts';
 import { CREDIT_CODE_BAD, idLabel, normId, validCreditCode } from '../shared/roster.ts';
 import { inviteCount, portalActions, reductionNotices, respond } from './corporate.ts';
-import { cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, reserve, trades, withdrawals, ZERO32, type Person } from './views.ts';
+import { bidProgress, cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, reserve, trades, withdrawals, ZERO32, type Person } from './views.ts';
 
 /** 正整数（股数） */
 export const qty = (v: unknown, label = '数量'): bigint => {
@@ -72,7 +72,7 @@ export function portalRoutes(app: FastifyInstance) {
     const mine = me?.status === 'approved' ? me.investorId : ZERO32;
     const holds = mine !== ZERO32 && (await read<bigint>('ShareToken', 'balanceOfInvestor', [mine])) > 0n;
     const live = all.filter((o) => (o.status === 'open' || o.status === 'rofr') &&
-      (o.designatedBuyer === ZERO32 || o.designatedBuyer === mine || o.sellerId === mine || (o.status === 'rofr' && holds)));
+      (o.designatedBuyer === ZERO32 || o.designatedBuyer === mine || o.makerId === mine || (o.status === 'rofr' && holds)));
     return { market: m, orders: await Promise.all(live.map(async (o) => {
       // 认购资格以通知期开始时的名册为准；只告诉本人自己的情况，不透露其他人是否认购
       let rofr = null;
@@ -81,7 +81,7 @@ export function portalRoutes(app: FastifyInstance) {
         const x = parties.find((p) => p.investorId === mine);
         if (x) rofr = { responded: x.responded, subscribed: x.subscribed };
       }
-      return { ...o, seller: undefined, sellerId: undefined, sellerNo: no.get(o.sellerId) ?? '', mine: o.sellerId === mine, directed: o.designatedBuyer !== ZERO32, designatedBuyer: undefined, forMe: o.designatedBuyer === mine && mine !== ZERO32, rofr };
+      return { ...o, maker: undefined, makerId: undefined, makerNo: no.get(o.makerId) ?? '', mine: o.makerId === mine, directed: o.designatedBuyer !== ZERO32, designatedBuyer: undefined, forMe: o.designatedBuyer === mine && mine !== ZERO32, rofr };
     })) };
   });
 
@@ -92,7 +92,7 @@ export function portalRoutes(app: FastifyInstance) {
     const [all, ts, ps] = await Promise.all([orders(), trades(), people()]);
     const no = new Map(ps.map((x) => [x.investorId, x.memberNo]));
     return {
-      orders: all.filter((o) => o.sellerId === p.investorId).reverse().map((o) => ({ ...o, buyerNo: o.designatedBuyer === ZERO32 ? null : no.get(o.designatedBuyer) })),
+      orders: all.filter((o) => o.makerId === p.investorId).reverse().map((o) => ({ ...o, buyerNo: o.designatedBuyer === ZERO32 ? null : no.get(o.designatedBuyer), ...(o.side === 'buy' ? bidProgress(o, all, ts) : {}) })),
       trades: ts.filter((t) => t.seller === p.investorId || t.buyer === p.investorId).map((t) => ({ orderId: t.orderId, ts: t.ts, side: t.seller === p.investorId ? 'sell' : 'buy', other: no.get(t.seller === p.investorId ? t.buyer : t.seller) ?? '', amount: t.amount, price: t.price, payment: t.payment, tx: t.tx })),
     };
   });
@@ -143,14 +143,19 @@ export function portalRoutes(app: FastifyInstance) {
 
   post('/orders', async (u, b) => {
     await member(u);
+    if (b.side !== undefined && b.side !== 'sell' && b.side !== 'buy') fail('请选择卖出或买入');
+    const buying = b.side === 'buy';
     let buyer: Hex = ZERO32;
+    if (buying && b.designated) fail('买入挂单不能指定对方');
     if (b.designated) {
       const no = str(b.designated, '受让方股东编号').toUpperCase();
       buyer = (await people()).find((x) => x.memberNo === no && x.status === 'approved')?.investorId ?? fail(`找不到股东编号 ${no}`);
     }
     const days = Number(b.days ?? 30);
     if (!(days > 0 && days <= 30)) fail('有效期须在 30 天以内');
-    const r = await send(await sign(u), 'ShareExchange', 'createOrder', [qty(b.amount), cents(b.price, '价格'), buyer, BigInt(Math.round(days * 86400)), b.allOrNone === true]);
+    const amount = qty(b.amount), price = cents(b.price, '价格'), seconds = BigInt(Math.round(days * 86400)), whole = b.allOrNone === true;
+    const r = buying ? await send(await sign(u), 'ShareExchange', 'createBid', [amount, price, seconds, whole])
+      : await send(await sign(u), 'ShareExchange', 'createOrder', [amount, price, buyer, seconds, whole]);
     return { orderId: r.result, tx: r.hash };
   });
   post('/orders/:id/buy', async (u, b, a) => {
@@ -159,6 +164,14 @@ export function portalRoutes(app: FastifyInstance) {
     // 用户在界面上看到并确认的单价，与链上不一致就拒绝
     if ((await read('ShareExchange', 'getOrder', [id])).price !== cents(b.price, '价格')) fail('挂单价格与页面显示不一致，请刷新后重试', 'STALE', 409);
     return { tx: (await send(await sign(u), 'ShareExchange', 'fillOrder', [id, amount])).hash };
+  });
+  // 响应买单。优先购买开启时不会马上成交,rofr 告诉界面该怎么提示
+  post('/orders/:id/sell', async (u, b, a) => {
+    await member(u);
+    const id = BigInt(intId(a.id)), amount = qty(b.amount);
+    if ((await read('ShareExchange', 'getOrder', [id])).price !== cents(b.price, '价格')) fail('挂单价格与页面显示不一致，请刷新后重试', 'STALE', 409);
+    const r = await send(await sign(u), 'ShareExchange', 'sellToBid', [id, amount]);
+    return { saleId: r.result, tx: r.hash, rofr: Number(await read<number>('ShareExchange', 'orderStatus', [r.result])) === 1 };
   });
   post('/orders/:id/cancel', async (u, _b, a) => ({ tx: (await send(await sign(u), 'ShareExchange', 'cancelOrder', [BigInt(intId(a.id))])).hash }));
   post('/orders/:id/rofr', async (u, b, a) => {

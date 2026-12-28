@@ -224,7 +224,7 @@ library StoDeployment {
             )
         );
         _allow(m, t, StoRoles.GUARDIAN, _one(ShareExchange.pauseTrading.selector));
-        _allow(m, t, StoRoles.ORDER_CANCELLER, _one(ShareExchange.cancelAllOf.selector));
+        _allow(m, t, StoRoles.ORDER_CANCELLER, _two(ShareExchange.cancelAllOf.selector, ShareExchange.voidOpenBids.selector));
 
         t = address(d.distributor);
         _allow(

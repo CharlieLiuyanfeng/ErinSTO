@@ -64,7 +64,7 @@ contract PermissionsTest is Base {
             address(corporate)
         ];
         // 不受角色限制的写函数:由股东身份或公开条件约束
-        string[16] memory open = [
+        string[18] memory open = [
             "approve(address,uint256)",
             "transfer(address,uint256)",
             "transferFrom(address,address,uint256)",
@@ -76,6 +76,8 @@ contract PermissionsTest is Base {
             "createOrder(uint256,uint256,bytes32,uint64,bool)",
             "cancelOrder(uint256)",
             "fillOrder(uint256,uint256)",
+            "createBid(uint256,uint256,uint64,bool)",
+            "sellToBid(uint256,uint256)",
             "subscribeRofr(uint256,uint256)",
             "allocateRofr(uint256)",
             "closeInvalidOrders(uint256[])",
@@ -133,7 +135,7 @@ contract PermissionsTest is Base {
         return false;
     }
 
-    function _isOpen(string[16] memory open, string memory sig) private pure returns (bool) {
+    function _isOpen(string[18] memory open, string memory sig) private pure returns (bool) {
         for (uint256 i; i < open.length; ++i) {
             if (keccak256(bytes(open[i])) == keccak256(bytes(sig))) return true;
         }

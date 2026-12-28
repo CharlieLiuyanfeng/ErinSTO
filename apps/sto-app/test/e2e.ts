@@ -181,6 +181,33 @@ await test('优先购买:开启后按持股比例分配,多锁资金退回,关�
   assert.equal(BigInt(b2.cash.available) - BigInt(a2.cash.available), g2 * 1000n); assert.equal(a2.cash.locked, '0');
   await govern({ kind: 'rofr', enabled: false, noticeSeconds: 604800 });
 });
+const bid = (c: any, amount: string, price: string, x: object = {}) => sell(c, amount, price, { side: 'buy', ...x });
+const lobby = async (c: any, id: string) => (await c.get('/portal/orders')).orders.find((o: any) => String(o.id) === String(id));
+await test('买单:挂单冻结资金,股东卖出后立即交割,撤单退回剩余资金', async () => {
+  const price = plainPrice((await market()).price.minPrice), c = BigInt((await market()).price.minPrice), b1 = await pos(n1), b2 = await pos(h2), points = (await h3.get('/portal/prices')).trades.length;
+  await refused(bid(n1, '10', '13.01'), 'PriceOutOfBand'); await refused(bid(n1, '900000', price), 'InsufficientFunds'); await refused(bid(n1, '1', price, { designated: 'X' }), 'BAD_REQUEST'); await refused(sell(n1, '1', price, { side: 'x' }), 'BAD_REQUEST');
+  const id = await bid(n1, '100', price); assert.equal(BigInt((await pos(n1)).cash.locked) - BigInt(b1.cash.locked), 100n * c);
+  const o = await lobby(h2, id); assert.equal(o.side, 'buy'); assert.equal(o.mine, false); assert.equal(o.remaining, '100'); for (const k of ['maker', 'makerId', 'designatedBuyer']) assert.ok(!(k in o), k); assert.equal((await lobby(n1, id)).mine, true);
+  await refused(h2.post(`/portal/orders/${id}/sell`, { amount: '10', price: '12.99' }), 'STALE'); await refused(h2.post(`/portal/orders/${id}/buy`, { amount: '10', price }), 'WrongSide'); await refused(n1.post(`/portal/orders/${id}/sell`, { amount: '1', price }), 'SelfTrade'); await refused(h2.post(`/portal/orders/${id}/cancel`), 'NotSeller');
+  const r = await h2.post(`/portal/orders/${id}/sell`, { amount: '40', price }); assert.equal(r.rofr, false);
+  const [a1, a2] = [await pos(n1), await pos(h2)]; assert.equal(BigInt(a1.balance) - BigInt(b1.balance), 40n); assert.equal(BigInt(b2.balance) - BigInt(a2.balance), 40n); assert.equal(BigInt(a2.cash.available) - BigInt(b2.cash.available), 40n * c); assert.equal(a2.locked, b2.locked);
+  assert.equal((await h3.get('/portal/prices')).trades.length, points + 1);
+  const mine = (await n1.get('/portal/mine')).orders.find((x: any) => String(x.id) === id); assert.equal(mine.bought, '40'); assert.equal(mine.pending, '0'); assert.equal(mine.status, 'open'); assert.equal((await n1.get('/portal/mine')).trades[0].side, 'buy');
+  await n1.post(`/portal/orders/${id}/cancel`); const e = await pos(n1); assert.equal(e.cash.locked, b1.cash.locked); assert.equal(BigInt(b1.cash.available) - BigInt(e.cash.available), 40n * c);
+});
+await test('买单:响应后走优先购买期,被认购的部分退款,其余卖给买方,卖方不能反悔', async () => {
+  await govern({ kind: 'rofr', enabled: true, noticeSeconds: Number(process.env.E2E_ROFR_SECONDS ?? 12) });
+  const price = plainPrice((await market()).price.minPrice), c = BigInt((await market()).price.minPrice), h1 = await as('holder01'), b1 = await pos(n1), b2 = await pos(h2), id = await bid(n1, '100', price);
+  assert.equal((await order(id)).status, 'open');
+  const r = await h1.post(`/portal/orders/${id}/sell`, { amount: '100', price }); assert.equal(r.rofr, true); const sale = String(r.saleId);
+  const mine = async () => (await n1.get('/portal/mine')).orders.find((x: any) => String(x.id) === id); assert.equal((await mine()).status, 'waiting'); assert.equal((await mine()).pending, '100');
+  const seen = await lobby(h2, sale); assert.equal(seen.side, 'sell'); assert.equal(seen.bidId, Number(id)); assert.equal(seen.forMe, false); assert.ok(!('designatedBuyer' in seen)); assert.equal((await lobby(n1, sale)).forMe, true); assert.equal((await pos(n1)).balance, b1.balance);
+  await refused(h1.post(`/portal/orders/${sale}/cancel`), 'SaleCommitted'); await h2.post(`/portal/orders/${sale}/rofr`, { amount: '30' });
+  await until('买单交割', async () => (await order(sale)).status === 'filled');
+  const [a1, a2] = [await pos(n1), await pos(h2)]; assert.equal(BigInt(a2.balance) - BigInt(b2.balance), 30n); assert.equal(BigInt(a1.balance) - BigInt(b1.balance), 70n);
+  assert.equal(a1.cash.locked, b1.cash.locked); assert.equal(BigInt(b1.cash.available) - BigInt(a1.cash.available), 70n * c); await until('买单进展', async () => (await mine()).status === 'part'); assert.equal((await mine()).bought, '70');
+  await govern({ kind: 'rofr', enabled: false, noticeSeconds: 604800 });
+});
 await test('分红:快照除息、越界挂单自动失效、注资、领取一次、派发其余', async () => {
   const high = await sell(h2, '10', '12.90'), ok = await sell(h2, '10', '10.40');
   const now = (await market()).now, res = await dir[0].doc('决议.txt', '虚构分红决议');
@@ -372,10 +399,15 @@ await test('减资:等比注销并退款,撤销全部挂单;签署期间持股�
   const o = await sell(h2, '2000', lo); await n1.post(`/portal/orders/${o}/buy`, { amount: '1000', price: lo });
   await refused(dir[1].post(`/admin/proposals/${p1}/sign`), 'STALE_PROPOSAL'); await dir[0].post(`/admin/proposals/${p1}/cancel`);
   const before = (await comp.get('/admin/register')).rows, c0 = await companyCash(), b2 = await pos(h2), supply = BigInt(m0.supply);
+  // 没有持股的人挂的买单也随减资作废,资金由定时任务解冻
+  await comp.post(`/admin/investors/${(await investor('赵示例')).id}/approve`, {}); const x2 = await as('new02'); await x2.post('/portal/deposits', { amount: '100', payer: '赵示例', bankRef: 'BID-1' });
+  const dep = (await tr.get('/admin/cash')).deposits.find((d: any) => d.bankRef === 'BID-1'); await tr.post(`/admin/deposits/${dep.id}/propose`, { amount: '100', payer: '赵示例', bankRef: 'BID-1' }); await rv.post(`/admin/deposits/${dep.id}/confirm`, { amount: '100', bankRef: 'BID-1' });
+  const bidId = await bid(x2, '2', lo); assert.notEqual((await pos(x2)).cash.locked, '0');
   const p2 = (await dir[0].post(`/admin/capital/${id}/submit`)).proposalId; assert.ok((await dir[1].get('/admin/proposals')).items.find((p: any) => p.id === p2).detail.lines.length === before.length); await signAll(p2);
   const after = new Map<string, any>((await comp.get('/admin/register')).rows.map((r: any) => [r.investorId, r])); let cut = 0n;
   for (const r of before) { const n = BigInt(r.balance) - BigInt(after.get(r.investorId).balance), exact = BigInt(r.balance) * total; cut += n; assert.ok(n * supply > exact - supply && n * supply < exact + supply, `${r.name} 注销 ${n}`); }
   assert.equal(cut, total); assert.equal(c0 - await companyCash(), total * 250n); assert.equal((await order(o)).status, 'cancelled');
+  assert.equal((await order(bidId)).status, 'cancelled'); await until('作废买单解冻', async () => (await pos(x2)).cash.locked === '0');
   const a2 = await pos(h2); assert.equal(BigInt(a2.cash.available) - BigInt(b2.cash.available), (BigInt(b2.balance) - BigInt(a2.balance)) * 250n); assert.equal(a2.locked, '0'); assert.equal((await h2.get('/portal/cash')).ledger[0].what, '减资退款');
   // 从头重放链上事件,记录不变
   const now = (await dir[0].get('/admin/capital')).list.map((x: any) => [x.id, x.status, x.tx]); await q("DELETE FROM meta WHERE k='indexed'"); await syncEvents(); assert.deepEqual((await dir[0].get('/admin/capital')).list.map((x: any) => [x.id, x.status, x.tx]), now);

@@ -15,4 +15,14 @@ contract EvilSettlement {
     function pay(bytes32, bytes32, uint256, bytes32) external {
         (reentered, lastRevert) = target.call(payload);
     }
+
+    function payLocked(bytes32, bytes32, uint256, bytes32) external {
+        (reentered, lastRevert) = target.call(payload);
+    }
+
+    function lockFunds(bytes32, bytes32, uint256) external {}
+
+    function isBlocked(bytes32) external pure returns (bool) {
+        return false;
+    }
 }

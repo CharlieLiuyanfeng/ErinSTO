@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { AdminCapital } from './capital.tsx';
 import { AdminSetup } from './setup.tsx';
 import { currencyName } from '../../shared/currency.ts';
-import { Act, blocked, Field, Figs, int, Loading, money, mount, nav6, NAV_STATE, pct, PriceScale, Secrets, Shell, short, span, Table, Tag, time, toCents, toLocal, toTs, useData, type FieldDef, spanFields, toSeconds } from './ui.tsx';
+import { Act, blocked, Field, Figs, int, Loading, money, mount, nav6, NAV_STATE, pct, PriceScale, Secrets, Shell, Side, short, span, Table, Tag, time, toCents, toLocal, toTs, useData, type FieldDef, spanFields, toSeconds } from './ui.tsx';
 
 type M = [string, string];
-const ORDER: Record<string, M> = { rofr: ['优先购买期', 'y'], open: ['开放中', 'k'], filled: ['已成交', ''], cancelled: ['已撤单', ''], expired: ['已到期', ''], expired_band: ['越界失效', 'r'] };
+const ORDER: Record<string, M> = { rofr: ['优先购买期', 'y'], open: ['开放中', 'k'], filled: ['已成交', ''], cancelled: ['已撤单', ''], expired: ['已到期', ''], expired_band: ['越界失效', 'r'], waiting: ['等待优先购买', 'y'], part: ['部分买到', ''], missed: ['未买到', ''] };
 const DEP: Record<string, M> = { declared: ['待出纳核对', 'y'], proposed: ['待复核', 'y'], confirmed: ['已入账', 'k'], rejected: ['已驳回', 'r'], dropped: ['已退回', ''], reversed: ['已撤销', 'r'], withdrawn: ['股东撤回', ''] };
 const NAVST: Record<string, M> = { draft: ['待审计机构签名', 'y'], signed: ['待提交上链', 'y'], submitted: ['待复核', 'y'], approved: ['已通过', 'k'], rejected: ['已驳回', 'r'], dropped: ['已作废', ''] };
 const DIST: Record<string, M> = { approved: ['等待基准时点', 'y'], finalized: ['待注资', 'y'], open: ['领取中', 'k'], cancelled: ['已取消', ''] };
@@ -105,7 +105,7 @@ function Orders() {
   const d = useData('/admin/orders'); if (!d.data) return <Loading d={d} />;
   const { market: m, orders, trades } = d.data, live = orders.filter((o: any) => ['open', 'rofr'].includes(o.status));
   return <><h1>{live.length} 笔有效挂单</h1>{blocked(m) && <div className="note">{blocked(m)}。</div>}<PriceScale m={m} ticks={live.map((o: any) => ({ price: o.price, tip: `挂单 ${o.id}` }))} />
-    <h2>全部挂单</h2><Table empty="还没有挂单" head={['挂单', '创建时间', '卖方', '受让方', '#总量', '#剩余', '#单价（元）', '状态', '截止']} rows={orders.map((o: any) => ['#' + o.id, time(o.createdAt), o.sellerName, o.buyerName ?? '公开', int(o.amount), int(o.remaining), money(o.price), <>{st(ORDER, o.status)} {!['open', 'rofr'].includes(o.status) && !o.closedOnChain && <Tag c="y">待解锁</Tag>}</>, time(o.status === 'rofr' ? o.rofrEndsAt : o.expiresAt)])} />
+    <h2>全部挂单</h2><Table empty="还没有挂单" head={['挂单', '类型', '创建时间', '挂单人', '指定对方', '#总量', '#剩余', '#单价（元）', '状态', '截止']} rows={orders.map((o: any) => [<>#{o.id}{o.bidId > 0 && <span className="mute"> 响应买单 #{o.bidId}</span>}</>, <Side v={o.side} />, time(o.createdAt), o.makerName, o.buyerName ?? '公开', int(o.amount), int(o.remaining), money(o.price), <>{st(ORDER, o.status)} {!['open', 'rofr'].includes(o.status) && !o.closedOnChain && <Tag c="y">待解锁</Tag>}</>, time(o.status === 'rofr' ? o.rofrEndsAt : o.expiresAt)])} />
     <h2>成交</h2><Trades list={trades} /></>;
 }
 

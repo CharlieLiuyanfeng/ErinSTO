@@ -74,7 +74,7 @@ export function PriceChart() {
     </svg>}
       {small && pts.length > 0 ? <div className="tip fixed" role="status">{hit ? <><b>{money(hit.price)} 元</b>，{int(hit.amount)} 枚<br />{time(hit.ts)}{hs && <><br />当时净值 {nav6(hs.nav)}，允许 {money(hs.min)} 至 {money(hs.max)}</>}</> : '点按或滑动图表，查看每笔成交'}</div>
         : hit && <div className="tip" role="status" style={hx > w / 2 ? { right: w - hx + 12 } : { left: hx + 12 }}><b>{money(hit.price)} 元</b><br />{int(hit.amount)} 枚<br />{time(hit.ts)}{hs && <><br />当时净值 {nav6(hs.nav)}<br />允许 {money(hs.min)} 至 {money(hs.max)}</>}</div>}</div>
-    <p className="mute">只统计公开挂单的成交，不含指定受让方的转让。</p>
+    <p className="mute">只统计公开挂单（含买入挂单）的成交，不含指定受让方的转让。</p>
     {pts.length > 0 && <details><summary>查看成交明细</summary><Table empty="" head={['时间', '#单价（元）', '#数量（枚）', '#当时净值']} rows={[...pts].reverse().map((t) => [time(t.ts), money(t.price), int(t.amount), nav6(stepAt(t.ts)?.nav ?? 0)])} /></details>}
   </section>;
 }

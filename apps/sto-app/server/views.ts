@@ -37,11 +37,13 @@ export async function market() {
   };
 }
 
-export interface OrderView { id: number; seller: Hex; sellerId: Hex; designatedBuyer: Hex; amount: bigint; remaining: bigint; price: bigint; rofrEndsAt: number; expiresAt: number; allOrNone: boolean; status: typeof ORDER_STATUS[number]; closedOnChain: boolean; createdAt: number }
+export const SIDE = ['sell', 'buy'] as const;
+/** maker 是挂单人:卖单为卖方,买单为买方。bidId 不为 0 表示这张卖单由股东响应买单产生,designatedBuyer 就是买方 */
+export interface OrderView { id: number; side: typeof SIDE[number]; bidId: number; maker: Hex; makerId: Hex; designatedBuyer: Hex; amount: bigint; remaining: bigint; price: bigint; rofrEndsAt: number; expiresAt: number; allOrNone: boolean; status: typeof ORDER_STATUS[number]; closedOnChain: boolean; createdAt: number }
 const finished = new Map<string, OrderView>(); // 已写入终态的挂单不再变化
 export async function orders(): Promise<OrderView[]> {
   const n = Number(await read<bigint>('ShareExchange', 'orderCount'));
-  const [wm, created, closed] = await Promise.all([walletMap(), events('ShareExchange', 'OrderCreated'), events('ShareExchange', 'OrderClosed')]);
+  const [wm, created, closed] = await Promise.all([walletMap(), events('ShareExchange', 'OrderCreated', 'BidCreated'), events('ShareExchange', 'OrderClosed')]);
   const at = new Map(created.map((e) => [Number(e.args.orderId), e.ts]));
   const shut = new Set(closed.map((e) => Number(e.args.orderId)));
   return Promise.all(Array.from({ length: n }, async (_, i) => {
@@ -49,11 +51,22 @@ export async function orders(): Promise<OrderView[]> {
     const hit = finished.get(k); if (hit) return hit;
     const [o, s] = await Promise.all([read('ShareExchange', 'getOrder', [BigInt(id)]), read<number>('ShareExchange', 'orderStatus', [BigInt(id)])]);
     const status = ORDER_STATUS[Number(s)];
-    const v: OrderView = { id, seller: o.seller, sellerId: wm.get(o.seller.toLowerCase()) ?? ZERO32, designatedBuyer: o.designatedBuyer, amount: o.amount, remaining: o.remaining, price: o.price,
+    const v: OrderView = { id, side: SIDE[Number(o.side)], bidId: Number(o.bidId), maker: o.maker, makerId: wm.get(o.maker.toLowerCase()) ?? ZERO32, designatedBuyer: o.designatedBuyer, amount: o.amount, remaining: o.remaining, price: o.price,
       rofrEndsAt: Number(o.rofrEndsAt), expiresAt: Number(o.expiresAt), allOrNone: o.allOrNone, status, closedOnChain: shut.has(id) || status === 'filled', createdAt: at.get(id) ?? 0 };
     if (shut.has(id) || status === 'filled') finished.set(k, v);
     return v;
   }));
+}
+
+/** 买单的进展。合约里买单在全部有人响应后就结束,是否买到要看由它产生的卖单:优先购买期内待定,被其他股东优先认购的部分不再成交 */
+export function bidProgress(bid: OrderView, all: OrderView[], ts: Trade[]) {
+  const sales = all.filter((o) => o.bidId === bid.id), ids = new Set(sales.map((o) => o.id));
+  // 刚交割、成交事件还没同步时仍算待定，否则会短暂显示成“未买到”
+  const settling = (o: OrderView) => o.status === 'filled' && !ts.some((t) => t.orderId === o.id);
+  const pending = sales.filter((o) => o.status === 'rofr' || settling(o)).reduce((a, o) => a + (o.remaining || o.amount), 0n);
+  const bought = ts.filter((t) => ids.has(t.orderId) && t.buyer === bid.makerId).reduce((a, t) => a + BigInt(t.amount), 0n);
+  const status = bid.status !== 'filled' || bought === bid.amount ? bid.status : pending > 0n ? 'waiting' : bought > 0n ? 'part' : 'missed';
+  return { bought, pending, status };
 }
 
 export interface Trade { orderId: number; ts: number; seller: Hex; buyer: Hex; amount: string; price: string; payment: string; priceVersion: string; tx: string }
@@ -80,10 +93,10 @@ export async function navHistory() {
 
 export interface PriceStep { from: number; to: number | null; nav: bigint; min: bigint; max: bigint }
 const steps = new Map<string, Omit<PriceStep, 'to'> & { expiresAt: number }>(); // 已写入链上的价格版本不再变化
-/** 走势图数据：公开挂单的成交，以及每个价格版本的起止时间和区间。定向转让只有当事人能看到挂单，成交价也不在这里公开 */
+/** 走势图数据：公开挂单（含买单）的成交，以及每个价格版本的起止时间和区间。定向转让只有当事人能看到挂单，成交价也不在这里公开 */
 export async function priceHistory() {
-  const [fills, created, vs, now] = await Promise.all([events('ShareExchange', 'OrderFilled'), events('ShareExchange', 'OrderCreated'), events('NavOracle', 'PriceVersionCreated'), nowOnChain()]);
-  const open = new Set(created.filter((e) => e.args.designatedBuyer === ZERO32).map((e) => e.args.orderId));
+  const [fills, created, accepted, vs, now] = await Promise.all([events('ShareExchange', 'OrderFilled'), events('ShareExchange', 'OrderCreated'), events('ShareExchange', 'BidAccepted'), events('NavOracle', 'PriceVersionCreated'), nowOnChain()]);
+  const open = new Set([...created.filter((e) => e.args.designatedBuyer === ZERO32).map((e) => e.args.orderId), ...accepted.map((e) => e.args.saleId)]);
   const all = await Promise.all(vs.filter((e) => e.args.navId !== '0' && e.args.navPerToken !== '0').map(async (e) => {
     const k = dep.contracts.NavOracle + ':' + e.args.version, hit = steps.get(k); if (hit) return hit;
     const v = await read('NavOracle', 'getVersion', [BigInt(e.args.version)]);
