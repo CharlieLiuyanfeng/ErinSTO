@@ -10,6 +10,7 @@ import { setReductionNotice } from './settings.ts';
 import { span } from '../shared/duration.ts';
 import { adminActions, cancelAction, checkProposal, createAction, readyCount, releaseAction, submitAction } from './corporate.ts';
 import { resetTodos } from './resets.ts';
+import { bankTodos, payeeFinder } from './kyc.ts';
 import { propose, safeInfo, sign as govSign } from './gov.ts';
 import { cents, intId, qty } from './routes-portal.ts';
 import { bidProgress, distributions, market, minCutoff, navHistory, orders, people, register, toPerson, trades, walletMap, walletRequestStatus, withdrawals, ZERO32 } from './views.ts';
@@ -47,7 +48,7 @@ export function adminRoutes(app: FastifyInstance) {
     const [m, inv, dep_, wds, props, navs, ds, wr, ready] = await Promise.all([market(), q("SELECT count(*)::int n FROM investors WHERE status='pending'"),
       q('SELECT status, bank_ref IS NOT NULL AS ref, count(*)::int n FROM deposits GROUP BY 1,2'), withdrawals(), q("SELECT id FROM gov_proposals WHERE status='open' AND id NOT IN (SELECT proposal_id FROM gov_signatures WHERE user_id=$1 AND nonce=$2)", [u.id, has('GovernanceMultisig') ? (await safeInfo()).nonce.toString() : '0']),
       q('SELECT status, count(*)::int n FROM nav_reports GROUP BY 1'), distributions(), q("SELECT count(*)::int n FROM wallet_requests WHERE status='requested'"), readyCount()]);
-    const resets = await resetTodos();
+    const [resets, banks] = await Promise.all([resetTodos(), bankTodos()]);
     const lapsed = u.role === 'compliance' ? (await Promise.all((await q("SELECT status, case_id FROM wallet_requests WHERE status='proposed'")).map(walletRequestStatus))).filter((s) => s === 'expired').length : 0;
     const nav = (s: string) => navs.find((r) => r.status === s)?.n ?? 0, d = (s: string) => dep_.filter((r) => r.status === s).reduce((a, r) => a + r.n, 0);
     const pend = wds.filter((w) => w.status === 'pending');
@@ -56,7 +57,7 @@ export function adminRoutes(app: FastifyInstance) {
       ['compliance', inv[0].n, '份准入申请待审核', 'investors'], ['compliance', wr[0].n, '份换钱包申请待处理', 'cases'], ['compliance', lapsed, '份换钱包案件已过期，须驳回才能恢复旧钱包', 'cases'],
       ['compliance', resets.issue, '份重置登录密码已批准，待生成一次性密码', 'investors'], ['director', resets.review, '份重置密码申请待复核', 'investors'], ['auditor', resets.review, '份重置密码申请待复核', 'investors'], ['treasurer', d('declared'), '笔入金待核对到账', 'cash'], ['treasurer', d('rejected'), '笔入金被驳回，待重新录入或退回', 'cash'],
       ['treasury_reviewer', d('proposed'), '笔入金待复核', 'cash'], ['treasurer', pend.filter((w) => !w.paid).length, '笔出金待付款', 'cash'], ['treasury_reviewer', pend.filter((w) => w.paid).length, '笔出金待核对', 'cash'],
-      ['auditor', toReview, '份冻结或限制资格的申请待复核', 'cases'], ['auditor', nav('draft'), '份净值报告待审计机构签名', 'nav'], ['nav_submitter', nav('signed'), '份净值报告待提交上链', 'nav'], ['nav_reviewer', nav('submitted'), '份净值待复核', 'nav'],
+      ['compliance', banks, '个收款银行账号待核对', 'investors'], ['auditor', toReview, '份冻结或限制资格的申请待复核', 'cases'], ['auditor', nav('draft'), '份净值报告待审计机构签名', 'nav'], ['nav_submitter', nav('signed'), '份净值报告待提交上链', 'nav'], ['nav_reviewer', nav('submitted'), '份净值待复核', 'nav'],
       ['director', props.length, '份提案待你签署', 'governance'], ['director', ready, '项股本变动可以提交多签', 'capital'], ['treasurer', ds.filter((x) => x.status === 'finalized').length, '次分红待注资', 'dividends']];
     return { market: m, todos: all.filter((t) => t[0] === u.role && t[1] > 0).map(([, n, text, page]) => ({ n, text, page })), recentTrades: (await named(await trades())).slice(0, 5),
       vouchers: await read<bigint>('CashVoucher', 'totalVouchers'), lastReconciledAt: Number(await read<bigint>('CashVoucher', 'lastReconciledAt')) };
@@ -204,6 +205,7 @@ export function adminRoutes(app: FastifyInstance) {
       read<bigint>('CashVoucher', 'lastReconciledAt'), events('CashVoucher', 'Reconciled'), read<Hex>('CashVoucher', 'companyAccount'), read<boolean>('CashVoucher', 'halted')]);
     const nm = new Map<string, string>([...ps.map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`] as [string, string]), [company, '公司账户']]);
     const debts = (await Promise.all(ps.filter((p) => p.status === 'approved').map(async (p) => ({ account: p.investorId, name: nm.get(p.investorId), debt: await read<bigint>('CashVoucher', 'debtOf', [p.investorId]) })))).filter((d) => d.debt > 0n);
+    const pay = ['treasurer', 'treasury_reviewer'].includes(u.role) ? await payeeFinder() : null; // 完整账号只给付款和核对付款的人
     const real = new Map(ps.map((p) => [p.investorId, p.pii.name])), companyName = (await getMeta('company_name'))!;
     return { halted, vouchers, lastReconciledAt: Number(last), companyBalance: await read<bigint>('CashVoucher', 'availableOf', [company]), debts,
       reconciliations: recs.map((e) => ({ ts: e.ts, ...e.args })).reverse(),
@@ -214,7 +216,7 @@ export function adminRoutes(app: FastifyInstance) {
         // 复核人必须独立录入，所以不把出纳录入的金额和流水号发给他
         ...(u.role === 'treasury_reviewer' && d.status === 'proposed' ? { amount: null, bankRef: null } : { amount: d.amount, bankRef: open(d.bank_ref_enc) }),
         status: d.status, note: d.note, createdAt: d.created_at, treasurerId: d.treasurer_id })),
-      withdrawals: wds.map((w) => ({ ...w, name: nm.get(w.account) ?? w.account })) };
+      withdrawals: wds.map((w) => ({ ...w, name: nm.get(w.account) ?? w.account, ...(pay && w.status === 'pending' && w.account !== company ? { payee: pay(w) } : {}) })) };
   }, 'treasurer', 'treasury_reviewer', 'reconciler', 'director', 'compliance');
   const nameHashOf = async (d: any): Promise<[string, string]> => {
     if (!d.investor_ref) return [(await getMeta('company_name'))!, (await getMeta('bank_salt'))!];
@@ -269,8 +271,10 @@ export function adminRoutes(app: FastifyInstance) {
   });
   const pendingWd = async (id: unknown) => (await withdrawals()).find((w) => w.id === String(id) && w.status === 'pending') ?? fail('这笔出金不在处理中', 'CLOSED', 409);
   post('/withdrawals/:id/paid', ['treasurer'], async (u, b, a) => {
-    const w = await pendingWd(a.id), ref = str(b.bankRef, '付款流水号', 80);
-    await q('INSERT INTO withdrawals(request_id,bank_ref_enc,bank_ref,paid_by,paid_at) VALUES ($1,$2,$3,$4,now()) ON CONFLICT (request_id) DO UPDATE SET bank_ref_enc=$2, bank_ref=$3, paid_by=$4, paid_at=now()', [w.id, seal(ref), await bankRefHash(ref), u.id]);
+    const w = await pendingWd(a.id), ref = str(b.bankRef, '付款流水号', 80), to = (await payeeFinder())(w)?.id ?? null;
+    // 出纳付款时看到的账号，登记时已被更换
+    if (b.payeeId !== undefined && b.payeeId !== to) fail('收款账号已变更，请刷新后核对实际付到了哪个账号', 'STALE', 409);
+    await q('INSERT INTO withdrawals(request_id,bank_ref_enc,bank_ref,paid_by,paid_at,bank_account_id) VALUES ($1,$2,$3,$4,now(),$5) ON CONFLICT (request_id) DO UPDATE SET bank_ref_enc=$2, bank_ref=$3, paid_by=$4, paid_at=now(), bank_account_id=$5', [w.id, seal(ref), await bankRefHash(ref), u.id, to]);
     await audit(u.id, '登记出金付款', { requestId: w.id });
   });
   post('/withdrawals/:id/complete', ['treasury_reviewer'], async (u, b, a) => {

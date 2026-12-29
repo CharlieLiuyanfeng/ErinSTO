@@ -143,10 +143,15 @@ await test('入金:驳回后同一流水号可以更正重录,只入账一次,�
 });
 await test('出金:锁定、付款、核对后销毁;付款失败退回', async () => {
   const b = BigInt((await pos(h4)).cash.available), v = BigInt((await tr.get('/admin/cash')).vouchers);
+  // 收款账号:核对后出纳和复核人才看到,其他岗位看不到;付款后股东更换,仍显示付款时的账号
+  const wd = async (c: any, id: string) => (await c.get('/admin/cash')).withdrawals.find((w: any) => w.id === id), bank = async (number: string) => { await h4.post('/portal/bank', { bank: '示例银行', number }); const r = (await comp.get('/admin/kyc')).list.find((x: any) => x.pending); await comp.post(`/admin/bank/${r.pending.id}/review`, { approve: true }); };
   const a = await h4.post('/portal/withdrawals', { amount: '600' });
+  assert.equal((await wd(tr, a.requestId)).payee, null); await bank('6222000011112222'); const to = (await wd(tr, a.requestId)).payee; assert.equal(to.number, '6222000011112222'); assert.equal((await wd(rec, a.requestId)).payee, undefined);
+  await bank('6222000033334444'); await refused(tr.post(`/admin/withdrawals/${a.requestId}/paid`, { bankRef: 'OUT-1', payeeId: to.id }), 'STALE');
   assert.equal(BigInt((await pos(h4)).cash.available), b - 60000n);
   await refused(rv.post(`/admin/withdrawals/${a.requestId}/complete`, { bankRef: 'OUT-1' }), 'NOT_PAID');
   await tr.post(`/admin/withdrawals/${a.requestId}/paid`, { bankRef: 'OUT-1' });
+  await bank('6222000055556666'); assert.equal((await wd(rv, a.requestId)).payee.number, '6222000033334444');
   await refused(rv.post(`/admin/withdrawals/${a.requestId}/complete`, { bankRef: 'OUT-X' }), 'MISMATCH');
   await rv.post(`/admin/withdrawals/${a.requestId}/complete`, { bankRef: 'OUT-1' });
   assert.equal(BigInt((await tr.get('/admin/cash')).vouchers), v - 60000n);

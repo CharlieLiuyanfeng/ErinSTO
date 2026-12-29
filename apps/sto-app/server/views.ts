@@ -165,7 +165,7 @@ export async function withdrawals() {
   const [req, closed, off] = await Promise.all([events('CashVoucher', 'WithdrawalRequested'), events('CashVoucher', 'WithdrawalClosed'), q('SELECT * FROM withdrawals')]);
   const done = new Map(closed.map((e) => [e.args.requestId, e])), info = new Map(off.map((r) => [r.request_id, r]));
   return req.map((e) => ({ id: e.args.requestId as string, account: e.args.account as Hex, amount: e.args.amount as string, ts: e.ts,
-    status: WD[Number(done.get(e.args.requestId)?.args.status ?? 1)], closedAt: done.get(e.args.requestId)?.ts ?? null, paid: Boolean(info.get(e.args.requestId)?.bank_ref), paidBy: info.get(e.args.requestId)?.paid_by ?? null })).reverse();
+    status: WD[Number(done.get(e.args.requestId)?.args.status ?? 1)], closedAt: done.get(e.args.requestId)?.ts ?? null, paid: Boolean(info.get(e.args.requestId)?.bank_ref), paidBy: info.get(e.args.requestId)?.paid_by ?? null, bankAccountId: (info.get(e.args.requestId)?.bank_account_id ?? null) as number | null })).reverse();
 }
 /** 所有合约持仓名册;at 为空表示当前 */
 export async function register(at?: number) {

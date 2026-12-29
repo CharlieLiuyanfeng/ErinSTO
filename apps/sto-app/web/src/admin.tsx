@@ -1,3 +1,4 @@
+import { AdminKyc } from './kyc.tsx';
 import { useState } from 'react';
 import { AdminCapital } from './capital.tsx';
 import { AdminSetup } from './setup.tsx';
@@ -41,6 +42,7 @@ function Investors({ me }: { me: any }) {
     <h2>档案</h2><Table empty="还没有股东档案" head={['股东编号', '名称', '类型', '状态', 'KYC 到期', '#持股（枚）', '#钱包', '']} rows={rest.map((r) => [r.memberNo || '无', r.name, r.kind === 'corporate' ? '法人' : '自然人', <>{r.chainStatus && r.chainStatus !== 1 ? <Tag c="r">{CHAIN[r.chainStatus]}</Tag> : st(INV, r.status)} {r.frozen && <Tag c="r">已冻结</Tag>}</>, r.kycExpiry ? time(r.kycExpiry).slice(0, 10) : '未设置', int(r.balance), r.wallets.length,
       comp && r.status === 'approved' ? <div className="acts"><Act kind="ghost" label="更新 KYC" title={`更新 ${r.name} 的 KYC`} url={`/admin/investors/${r.id}/kyc`} note="延长有效期立即生效。提前到期日会使股东不能买入，须审计机构复核后才生效。" fields={[kyc, { ...EV, optional: true, hint: '提前到期日时必填，其他情况不用填' }]} body={(v: any) => ({ ...kb(v), evidenceHash: v.evidenceHash })} done={(x) => x.caseId ? '已提交，等待审计机构复核' : '已更新'} />
         <Act kind="ghost" label="改资格" title={`修改 ${r.name} 的资格`} url={`/admin/investors/${r.id}/status`} note="恢复正常立即生效。其他选项会限制股东处分股权，与冻结一样须审计机构复核后才生效。生效时撤销其全部挂单和认购，移出白名单的除外。" fields={[{ name: 'status', label: '资格', type: 'select', value: String(r.chainStatus || 1), options: [['1', '正常'], ['2', '暂停资格（不能买卖）'], ['3', '遗产账户（不能买卖）'], ['4', '移出白名单（只能卖出）']] }, { ...EV, optional: true, hint: '恢复正常不用填，其他选项必填' }]} done={(x) => x.caseId ? '已提交，等待审计机构复核' : '已恢复正常'} /></div> : ''])} />
+    {comp && <AdminKyc />}
     {['compliance', 'director', 'auditor'].includes(me.role) && <AdminResets me={me} />}</>;
 }
 
@@ -114,6 +116,9 @@ function Orders() {
     <h2>成交</h2><Trades list={trades} /></>;
 }
 
+/** 出金的收款账号。payee 为空表示股东还没有已核对的账号；公司出金没有这一项 */
+const payee = (w: any) => w.payee ? <>{w.payee.name}<br />{w.payee.bank}<br /><span className="mono">{w.payee.number}</span></> : w.payee === null ? <Tag c="r">{w.paid ? '付款时没有已核对的账号' : '没有已核对的账号'}</Tag> : '';
+
 function Cash({ me }: { me: any }) {
   const d = useData('/admin/cash'); if (!d.data) return <Loading d={d} />;
   const x = d.data, tr = me.role === 'treasurer', rv = me.role === 'treasury_reviewer';
@@ -133,9 +138,9 @@ function Cash({ me }: { me: any }) {
       {tr && r.status === 'rejected' && <><Act label="重新录入" title={`重新录入 ${r.name} 的入金`} url={`/admin/deposits/${r.id}/propose`} note={`驳回原因：${r.note ?? '未填写'}。请对照银行流水更正，流水号可以和上次相同。`} fields={entry(r, '上次录入')} done="已重新录入，等待第二人复核" /><Act kind="ghost" label="退回" title="退回这笔申报" url={`/admin/deposits/${r.id}/drop`} note="退回后不能再重新录入，需要重新申报。" fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已退回" /></>}
       {rv && r.status === 'proposed' && <><Act label="复核入账" title={`复核 ${r.name} 的入金`} url={`/admin/deposits/${r.id}/confirm`} note="请打开银行流水，独立录入金额和流水号。与出纳录入的不一致时不会入账。" fields={[amt, ref]} done="已入账" /><Act kind="ghost" label="驳回" title="驳回这笔入金" url={`/admin/deposits/${r.id}/reject`} fields={[{ name: 'reason', label: '原因', hint: '股东会看到' }]} done="已驳回" /></>}
       {me.role === 'director' && r.status === 'confirmed' && <Act kind="ghost" label="提议撤销" title="撤销已入账的入金" url="/admin/proposals" note="仅在银行退票或撤销付款时使用。已用掉的部分会记为欠款，并停用该账户。" body={() => ({ kind: 'reverseDeposit', id: r.id })} done={proposed} />}</div>])} />
-    <h2>出金</h2><Table empty="没有出金申请" head={['时间', '股东', '#金额（元）', '状态', '']} rows={x.withdrawals.map((w: any) => [time(w.ts), w.name, money(w.amount), w.status === 'pending' ? <Tag c="y">{w.paid ? '已付款，待核对' : '待付款'}</Tag> : w.status === 'completed' ? <Tag c="k">已完成</Tag> : <Tag c="r">付款失败</Tag>, <div className="acts">
-      {tr && w.status === 'pending' && !w.paid && <Act label="登记付款" title={`登记向 ${w.name} 付款`} url={`/admin/withdrawals/${w.id}/paid`} note="请先在银行完成付款，只能付到账户本人（股东或公司）的实名账户。" facts={[['金额', money(w.amount) + ' 元']]} fields={[ref]} done="已登记，等待核对" />}
-      {rv && w.status === 'pending' && w.paid && <Act label="核对完成" title="核对付款并销毁凭证" url={`/admin/withdrawals/${w.id}/complete`} facts={[['金额', money(w.amount) + ' 元']]} fields={[{ ...ref, label: '银行流水上的付款流水号' }]} done="出金完成，凭证已销毁" />}
+    <h2>出金</h2><Table empty="没有出金申请" head={['时间', '股东', '#金额（元）', ...(tr || rv ? ['收款账号'] : []), '状态', '']} rows={x.withdrawals.map((w: any) => [time(w.ts), w.name, money(w.amount), ...(tr || rv ? [payee(w)] : []), w.status === 'pending' ? <Tag c="y">{w.paid ? '已付款，待核对' : '待付款'}</Tag> : w.status === 'completed' ? <Tag c="k">已完成</Tag> : <Tag c="r">付款失败</Tag>, <div className="acts">
+      {tr && w.status === 'pending' && !w.paid && <Act label="登记付款" title={`登记向 ${w.name} 付款`} url={`/admin/withdrawals/${w.id}/paid`} note="请先在银行完成付款，只能付到账户本人（股东或公司）的实名账户。" facts={[['金额', money(w.amount) + ' 元'], ...(w.payee !== undefined ? [['收款账号', payee(w)] as [string, any]] : [])]} fields={[ref]} body={(v) => ({ ...v, ...(w.payee !== undefined ? { payeeId: w.payee?.id ?? null } : {}) })} done="已登记，等待核对" />}
+      {rv && w.status === 'pending' && w.paid && <Act label="核对完成" title="核对付款并销毁凭证" url={`/admin/withdrawals/${w.id}/complete`} facts={[['金额', money(w.amount) + ' 元'], ...(w.payee !== undefined ? [['应付到', payee(w)] as [string, any]] : [])]} fields={[{ ...ref, label: '银行流水上的付款流水号' }]} done="出金完成，凭证已销毁" />}
       {rv && w.status === 'pending' && <Act kind="ghost" label="付款失败" title="登记付款失败" url={`/admin/withdrawals/${w.id}/fail`} note="锁定的金额会退回股东的可用资金。请先确认银行没有付出这笔款。" done="已退回" />}</div>])} />
     {x.debts.length > 0 && <><h2>欠款</h2><Table empty="" head={['股东', '#欠款（元）', '']} rows={x.debts.map((r: any) => [r.name, money(r.debt), me.role === 'director' && <div className="acts"><Act label="提议清理" title={`清理 ${r.name} 的欠款`} url="/admin/proposals" fields={[{ ...amt, value: money(r.debt).replaceAll(',', '') }, RES]} body={(v) => ({ ...v, kind: 'clearDebt', account: r.account })} done={proposed} /></div>])} /></>}
     <h2>对账记录</h2><Table empty="还没有对账" head={['时间', '#托管余额（元）', '#凭证总量（元）', '结果', '对账单']} rows={x.reconciliations.map((r: any) => [time(r.ts), money(r.custodyBalance), money(r.voucherSupply), r.halted ? <Tag c="r">凭证多于余额，已暂停</Tag> : <Tag c="k">相符</Tag>, <Hash h={r.statementHash} />])} /></>;
