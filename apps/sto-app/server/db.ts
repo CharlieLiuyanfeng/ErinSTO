@@ -83,9 +83,17 @@ CREATE TABLE IF NOT EXISTS launch_signatures (
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS sealed boolean NOT NULL DEFAULT false;
 -- temp_until 非空:当前是一次性密码,到期作废;登录后必须先设自己的密码。totp 是双重验证的密钥(密文),totp_step 防止同一验证码用两次
 ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_until timestamptz;
+-- 只重置登录密码时为 true：首次登录不改交易密码
+ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_keep_pin boolean NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enc text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_new_enc text;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_step bigint NOT NULL DEFAULT 0;
+-- 股东忘记密码的重置申请。note 是合规官核实身份的方式，可能含个人信息，存密文
+CREATE TABLE IF NOT EXISTS login_resets (
+  id serial PRIMARY KEY, user_id int NOT NULL REFERENCES users(id), kind text NOT NULL, note_enc text NOT NULL, status text NOT NULL, reason text,
+  requested_by int NOT NULL REFERENCES users(id), reviewed_by int REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(),
+  reviewed_at timestamptz, done_at timestamptz, expires_at timestamptz NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_live_reset ON login_resets(user_id, kind) WHERE status IN ('pending','approved');
 CREATE TABLE IF NOT EXISTS tx_log (
   id serial PRIMARY KEY, user_id int REFERENCES users(id), idem_key text, contract text NOT NULL, fn text NOT NULL, args jsonb NOT NULL,
   status text NOT NULL, tx_hash text, error text, created_at timestamptz NOT NULL DEFAULT now());

@@ -8,7 +8,7 @@ import { fail } from './errors.ts';
 import { company } from './init.ts';
 import { CREDIT_CODE_BAD, idLabel, normId, validCreditCode } from '../shared/roster.ts';
 import { inviteCount, portalActions, reductionNotices, respond } from './corporate.ts';
-import { bidProgress, cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, reserve, trades, withdrawals, ZERO32, type Person } from './views.ts';
+import { bidProgress, cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, reserve, trades, walletRequestStatus, withdrawals, ZERO32, type Person } from './views.ts';
 
 /** 正整数（股数） */
 export const qty = (v: unknown, label = '数量'): bigint => {
@@ -124,7 +124,7 @@ export function portalRoutes(app: FastifyInstance) {
     const held = await Promise.all(wallets.map((w) => Promise.all([read<bigint>('ShareToken', 'balanceOf', [w.address]), read<bigint>('ShareToken', 'availableOf', [w.address])])));
     return { username: u.username, person: p && { memberNo: p.memberNo, kind: p.kind, ...p.pii, status: p.status, kycExpiry: p.kycExpiry }, application: app,
       wallets: wallets.map((w, i) => ({ ...w, balance: held[i][0], available: held[i][1] })),
-      requests: await q('SELECT id, reason, status, created_at, new_wallet FROM wallet_requests WHERE user_id=$1 ORDER BY id DESC', [u.id]) };
+      requests: await Promise.all((await q('SELECT id, reason, status, created_at, new_wallet, case_id FROM wallet_requests WHERE user_id=$1 ORDER BY id DESC', [u.id])).map(async ({ case_id, ...r }) => ({ ...r, status: await walletRequestStatus({ ...r, case_id }) }))) };
   });
 
   post('/application', async (u, b) => {

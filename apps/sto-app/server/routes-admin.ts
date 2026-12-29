@@ -9,9 +9,10 @@ import { fail } from './errors.ts';
 import { setReductionNotice } from './settings.ts';
 import { span } from '../shared/duration.ts';
 import { adminActions, cancelAction, checkProposal, createAction, readyCount, releaseAction, submitAction } from './corporate.ts';
+import { resetTodos } from './resets.ts';
 import { propose, safeInfo, sign as govSign } from './gov.ts';
 import { cents, intId, qty } from './routes-portal.ts';
-import { bidProgress, distributions, market, minCutoff, navHistory, orders, people, register, toPerson, trades, walletMap, withdrawals, ZERO32 } from './views.ts';
+import { bidProgress, distributions, market, minCutoff, navHistory, orders, people, register, toPerson, trades, walletMap, walletRequestStatus, withdrawals, ZERO32 } from './views.ts';
 import { events, syncEvents } from './indexer.ts';
 
 const STAFF = ROLES.filter((r) => r !== 'shareholder');
@@ -46,11 +47,14 @@ export function adminRoutes(app: FastifyInstance) {
     const [m, inv, dep_, wds, props, navs, ds, wr, ready] = await Promise.all([market(), q("SELECT count(*)::int n FROM investors WHERE status='pending'"),
       q('SELECT status, bank_ref IS NOT NULL AS ref, count(*)::int n FROM deposits GROUP BY 1,2'), withdrawals(), q("SELECT id FROM gov_proposals WHERE status='open' AND id NOT IN (SELECT proposal_id FROM gov_signatures WHERE user_id=$1 AND nonce=$2)", [u.id, has('GovernanceMultisig') ? (await safeInfo()).nonce.toString() : '0']),
       q('SELECT status, count(*)::int n FROM nav_reports GROUP BY 1'), distributions(), q("SELECT count(*)::int n FROM wallet_requests WHERE status='requested'"), readyCount()]);
+    const resets = await resetTodos();
+    const lapsed = u.role === 'compliance' ? (await Promise.all((await q("SELECT status, case_id FROM wallet_requests WHERE status='proposed'")).map(walletRequestStatus))).filter((s) => s === 'expired').length : 0;
     const nav = (s: string) => navs.find((r) => r.status === s)?.n ?? 0, d = (s: string) => dep_.filter((r) => r.status === s).reduce((a, r) => a + r.n, 0);
     const pend = wds.filter((w) => w.status === 'pending');
     const toReview = u.role === 'auditor' ? (await reviews()).filter((x) => x.status === 'proposed').length : 0;
     const all: [Role, number, string, string][] = [
-      ['compliance', inv[0].n, '份准入申请待审核', 'investors'], ['compliance', wr[0].n, '份换钱包申请待处理', 'cases'], ['treasurer', d('declared'), '笔入金待核对到账', 'cash'], ['treasurer', d('rejected'), '笔入金被驳回，待重新录入或退回', 'cash'],
+      ['compliance', inv[0].n, '份准入申请待审核', 'investors'], ['compliance', wr[0].n, '份换钱包申请待处理', 'cases'], ['compliance', lapsed, '份换钱包案件已过期，须驳回才能恢复旧钱包', 'cases'],
+      ['compliance', resets.issue, '份重置登录密码已批准，待生成一次性密码', 'investors'], ['director', resets.review, '份重置密码申请待复核', 'investors'], ['auditor', resets.review, '份重置密码申请待复核', 'investors'], ['treasurer', d('declared'), '笔入金待核对到账', 'cash'], ['treasurer', d('rejected'), '笔入金被驳回，待重新录入或退回', 'cash'],
       ['treasury_reviewer', d('proposed'), '笔入金待复核', 'cash'], ['treasurer', pend.filter((w) => !w.paid).length, '笔出金待付款', 'cash'], ['treasury_reviewer', pend.filter((w) => w.paid).length, '笔出金待核对', 'cash'],
       ['auditor', toReview, '份冻结或限制资格的申请待复核', 'cases'], ['auditor', nav('draft'), '份净值报告待审计机构签名', 'nav'], ['nav_submitter', nav('signed'), '份净值报告待提交上链', 'nav'], ['nav_reviewer', nav('submitted'), '份净值待复核', 'nav'],
       ['director', props.length, '份提案待你签署', 'governance'], ['director', ready, '项股本变动可以提交多签', 'capital'], ['treasurer', ds.filter((x) => x.status === 'finalized').length, '次分红待注资', 'dividends']];
@@ -349,7 +353,7 @@ export function adminRoutes(app: FastifyInstance) {
     const evs = all.filter((e) => !REVIEWED.includes(Number(e.args.kind)));
     const props = new Map((await q("SELECT id, status, detail FROM gov_proposals WHERE kind='case'")).map((r) => [r.detail.caseId, r]));
     return { cases: (await Promise.all(evs.map(async (e) => { const c = await read('CaseController', 'getCase', [e.args.caseId]); return { id: e.args.caseId, kind: KIND[Number(c.kind)], status: CST[Number(c.status)], ts: e.ts, executableAt: Number(c.executableAt), expiresAt: Number(c.expiresAt), evidenceHash: c.evidenceHash, proposalId: props.get(e.args.caseId)?.id ?? null, summary: props.get(e.args.caseId)?.detail.summary ?? '' }; }))).reverse(),
-      requests: reqs.map((r) => ({ id: r.id, memberNo: r.member_no, reason: r.reason, status: r.status, oldWallet: r.old_wallet, newWallet: r.new_wallet, createdAt: r.created_at })),
+      requests: (await Promise.all(reqs.map(async (r) => ({ ...r, status: await walletRequestStatus(r) } as typeof r)))).map((r) => ({ id: r.id, memberNo: r.member_no, reason: r.reason, status: r.status, caseId: r.case_id, oldWallet: r.old_wallet, newWallet: r.new_wallet, createdAt: r.created_at })),
       reviews: reviewed };
   });
   const activeWallet = async (id: unknown) => { const p = await byId(id); const w = await one('SELECT address FROM wallets WHERE user_id=$1 AND active', [p.userId]); return { p, wallet: getAddress(w?.address ?? fail('该股东没有可用钱包', 'NO_WALLET', 409)) }; };
@@ -395,7 +399,14 @@ export function adminRoutes(app: FastifyInstance) {
     await audit(u.id, '发起案件', { caseId, summary });
     return { caseId, tx: x.hash, summary };
   });
-  post('/cases/:id/reject', ['compliance'], async (u, _b, a) => ({ tx: (await send(await signer(u), 'CaseController', 'rejectCase', [hash32(a.id, '案件编号')])).hash }));
+  // 过期的案件也能驳回：换钱包案件过期后，要靠驳回恢复旧钱包
+  post('/cases/:id/reject', ['compliance'], async (u, _b, a) => {
+    const id = hash32(a.id, '案件编号'), x = await send(await signer(u), 'CaseController', 'rejectCase', [id]);
+    // 案件已结束，对应的提案不可能再执行，一并关闭
+    await q("UPDATE gov_proposals SET status='cancelled', closed_at=now() WHERE kind='case' AND status='open' AND detail->>'caseId'=$1", [id]);
+    await audit(u.id, '驳回案件', { caseId: id });
+    return { tx: x.hash };
+  });
 
   // ---------- 治理 ----------
   get('/proposals', async (u) => {

@@ -84,6 +84,10 @@ export async function trades(): Promise<Trade[]> {
   return fills.map((e) => ({ orderId: Number(e.args.orderId), ts: e.ts, seller: who(seller.get(e.args.orderId)), buyer: who(e.args.buyer), amount: e.args.amount, price: e.args.price, payment: e.args.payment, priceVersion: e.args.priceVersion, tx: e.tx_hash })).reverse();
 }
 
+/** 换钱包申请的状态。案件过期不会产生链上事件，只能现查；过期后旧钱包仍停用，直到合规官驳回 */
+export const walletRequestStatus = async (r: Row): Promise<string> =>
+  r.status === 'proposed' && r.case_id && Number((await read('CaseController', 'getCase', [r.case_id])).status) === 4 ? 'expired' : r.status;
+
 /** 新报告的审计截止时间下限：合约不允许早于上一份已通过的报告（含公示期内的） */
 export const minCutoff = async (): Promise<number> => Number((await one("SELECT max(cutoff_at) AS at FROM nav_reports WHERE status='approved'"))?.at ?? 0);
 
