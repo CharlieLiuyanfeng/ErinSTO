@@ -12,6 +12,7 @@ const { closeDb, one, q } = await import('../server/db.ts');
 const { startKeeper } = await import('../server/keeper.ts');
 const { config, ROOT } = await import('../server/config.ts');
 const { Client, PASSWORD, PIN, Refused, until } = await import('../scripts/client.ts');
+if (process.env.SELF_CUSTODY === '1') { const { Device } = await import('./device.ts'), d = new Device(); Client.device = (ask) => d.sign(ask.frames); } // 董事和审计机构用模拟的硬件钱包签名
 const { checkRoster, parseSheet, readRoster, validCreditCode, validResidentId } = await import('../shared/roster.ts');
 
 let pass = 0, failed = 0;

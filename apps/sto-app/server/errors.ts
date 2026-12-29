@@ -3,6 +3,8 @@ export class AppError extends Error {
   status: number; code: string;
   /** 下次登录须填图形验证码，网页据此显示 */
   captcha?: boolean;
+  /** 需要本人用硬件钱包签名时，附上待签内容 */
+  wallet?: object;
   constructor(message: string, code = 'BAD_REQUEST', status = 400) { super(message); this.code = code; this.status = status; }
 }
 export const fail = (m: string, code?: string, status?: number): never => { throw new AppError(m, code, status); };

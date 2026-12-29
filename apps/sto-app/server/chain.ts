@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createPublicClient, createWalletClient, http, defineChain, BaseError, ContractFunctionRevertedError, WaitForTransactionReceiptTimeoutError, decodeErrorResult, encodeFunctionData, type Abi, type Hex, type PublicClient } from 'viem';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
-import { ROOT, loadDeployment, type ContractName, type Deployment } from './config.ts';
+import { ROOT, config, loadDeployment, type ContractName, type Deployment } from './config.ts';
 import { AppError, contractErrors, fail } from './errors.ts';
 import { one, q } from './db.ts';
 import { open } from './crypto.ts';
+import { selfSigner, signTx, type SelfSigner } from './self-custody.ts';
 import { CHAIN_NAME } from '../shared/chain-name.ts';
 
 const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'abi/abis.json'), 'utf8')) as Record<string, Abi>;
@@ -68,11 +69,18 @@ function findRevertData(e: any): Hex | undefined {
   }
 }
 
-/** 取用户当前有效钱包的签名账户。首版私钥以密文存在数据库；正式环境换成 KMS/HSM，只需替换这里。 */
-export async function signerOf(userId: number): Promise<PrivateKeyAccount> {
-  const w = await one('SELECT key_enc FROM wallets WHERE user_id=$1 AND active', [userId]);
+/** 能签名的账户：私钥由后端加密保管，或在本人的硬件钱包里 */
+export type Signer = PrivateKeyAccount | SelfSigner;
+/** 取用户当前有效钱包的签名账户 */
+export async function signerOf(userId: number): Promise<Signer> {
+  const w = await one('SELECT address, key_enc, path, xfp FROM wallets WHERE user_id=$1 AND active', [userId]);
   if (!w) return fail('账户还没有可用钱包', 'NO_WALLET', 409);
-  return privateKeyToAccount(open(w.key_enc) as Hex);
+  return w.key_enc ? privateKeyToAccount(open(w.key_enc) as Hex) : selfSigner(userId, { address: w.address, path: w.path, xfp: w.xfp }, dep.chainId);
+}
+/** 定时任务用的账户。不带任何权限，只代发已签满的多签交易和任何人都能调用的函数 */
+export function serviceAccount(): PrivateKeyAccount {
+  const key = fs.existsSync(config.keysFile) ? JSON.parse(fs.readFileSync(config.keysFile, 'utf8')).service : undefined;
+  return key ? privateKeyToAccount(key as Hex) : fail('没有找到定时任务的密钥，不能代发交易', 'NO_SERVICE_KEY', 503);
 }
 
 const queues = new Map<string, Promise<unknown>>();
@@ -88,18 +96,19 @@ let afterTx: () => Promise<void> = async () => {};
 export const onAfterTx = (f: () => Promise<void>) => { afterTx = f; };
 
 /** 先模拟、再发送、再等回执。任何一步失败都抛出可直接展示的中文错误。 */
-export async function send(who: { userId: number | null; account: PrivateKeyAccount }, n: ContractName | { address: Hex; abi: Abi; name: string }, fn: string, args: unknown[]): Promise<SendResult> {
+export async function send(who: { userId: number | null; account: Signer }, n: ContractName | { address: Hex; abi: Abi; name: string }, fn: string, args: unknown[]): Promise<SendResult> {
   const target = typeof n === 'string' ? { address: addr(n), abi: abis[n], name: n } : n;
   const log = (await one('INSERT INTO tx_log(user_id,contract,fn,args,status) VALUES ($1,$2,$3,$4,$5) RETURNING id',
     [who.userId, target.name, fn, JSON.stringify(args, (_, v) => typeof v === 'bigint' ? v.toString() : v), 'pending']))!.id;
   try {
     return await serial(who.account.address, async () => {
-      const call = { address: target.address, abi: target.abi, functionName: fn, args, account: who.account } as any;
+      const call = { address: target.address, abi: target.abi, functionName: fn, args, account: 'self' in who.account ? who.account.address : who.account } as any;
       const { result } = await pub.simulateContract(call);
       const gas = await pub.estimateContractGas(call);
       const nonce = await pub.getTransactionCount({ address: who.account.address, blockTag: 'pending' });
-      const wallet = createWalletClient({ account: who.account, chain, transport: http(dep.rpcUrl) });
-      const hash = await wallet.writeContract({ ...call, chain, gasPrice: 0n, gas: gas * 3n / 2n, nonce });
+      const hash = 'self' in who.account
+        ? await pub.sendRawTransaction({ serializedTransaction: await signTx(who.account, { type: 'legacy', chainId: dep.chainId, to: target.address, data: encodeFunctionData({ abi: target.abi, functionName: fn, args } as any), gasPrice: 0n, gas: gas * 3n / 2n, nonce }, `${target.name}.${fn}`) })
+        : await createWalletClient({ account: who.account, chain, transport: http(dep.rpcUrl) }).writeContract({ ...call, chain, gasPrice: 0n, gas: gas * 3n / 2n, nonce });
       await q('UPDATE tx_log SET tx_hash=$2 WHERE id=$1', [log, hash]);
       const rcpt = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
       if (rcpt.status !== 'success') {
@@ -113,7 +122,8 @@ export async function send(who: { userId: number | null; account: PrivateKeyAcco
     });
   } catch (e) {
     const x = explain(e);
-    await q("UPDATE tx_log SET status='failed', error=$2 WHERE id=$1", [log, `${x.code}: ${x.message}`]);
+    if (x.wallet) await q('DELETE FROM tx_log WHERE id=$1', [log]); // 只是在等本人签名，还没有发出
+    else await q("UPDATE tx_log SET status='failed', error=$2 WHERE id=$1", [log, `${x.code}: ${x.message}`]);
     throw x;
   }
 }

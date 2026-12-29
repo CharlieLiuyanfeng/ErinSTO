@@ -1,5 +1,5 @@
 import { HDNodeWallet, JsonRpcProvider, Mnemonic, Network } from "ethers";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,7 +18,16 @@ const MNEMONIC = "test test test test test test test test test test test junk";
 const root = HDNodeWallet.fromMnemonic(Mnemonic.fromPhrase(MNEMONIC), "m/44'/60'/0'/0");
 export const key = (i) => root.deriveChild(i).privateKey;
 
-export const KEYS = PRODUCTION ? JSON.parse(readFileSync(process.env.ROLE_KEYS_FILE, "utf8")) : {
+/** 正式环境里,董事和审计机构的私钥在本人的硬件钱包中,这里只有登记过的地址 */
+function productionKeys() {
+  const wallets = resolve(process.env.DEPLOYMENTS_DIR, "wallets.json");
+  if (!existsSync(wallets)) throw new Error("还没有核对硬件钱包,找不到 wallets.json。请先运行 npm run wallets:check");
+  const { governanceSigners, auditor } = JSON.parse(readFileSync(wallets, "utf8"));
+  if (governanceSigners?.length !== 5 || !auditor) throw new Error("wallets.json 不完整,请重新运行 npm run wallets:check");
+  return { ...JSON.parse(readFileSync(process.env.ROLE_KEYS_FILE, "utf8")), governanceSigners, auditor };
+}
+
+export const KEYS = PRODUCTION ? productionKeys() : {
   deployer: key(0),
   governanceSigners: [1, 2, 3, 4, 5].map(key),
   compliance: key(6),

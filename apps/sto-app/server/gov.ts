@@ -3,8 +3,8 @@ import path from 'node:path';
 import { concat, zeroAddress, type Abi, type Hex } from 'viem';
 import type { PrivateKeyAccount } from 'viem/accounts';
 import { ROOT, type ContractName } from './config.ts';
-import { addr, dep, encode, explain, pub, send, signerOf } from './chain.ts';
-import { audit, one, q } from './db.ts';
+import { addr, dep, encode, explain, pub, send, serviceAccount, signerOf } from './chain.ts';
+import { audit, one, q, type Row } from './db.ts';
 import { fail } from './errors.ts';
 
 const abi = JSON.parse(fs.readFileSync(path.join(ROOT, 'abi/safe.json'), 'utf8')) as Abi;
@@ -37,10 +37,11 @@ export async function propose(userId: number, p: { kind: string; title: string; 
 export async function sign(proposalId: number, userId: number) {
   const p = (await one('SELECT * FROM gov_proposals WHERE id=$1', [proposalId])) ?? fail('提案不存在', 'NOT_FOUND', 404);
   if (p.status !== 'open') fail('提案已结束', 'CLOSED', 409);
-  const acct: PrivateKeyAccount = await signerOf(userId);
+  const acct = await signerOf(userId);
   const info = await safeInfo();
   if (!info.owners.some((o) => o.toLowerCase() === acct.address.toLowerCase())) fail('你不是治理多签的签名人', 'NOT_OWNER', 403);
   await preflight(p.target, p.data);
+  if (await one('SELECT 1 FROM gov_signatures WHERE proposal_id=$1 AND signer=$2 AND nonce=$3', [proposalId, acct.address, info.nonce.toString()]) && 'self' in acct) return finish(p, userId, info, serviceAccount()); // 已签过，只重试执行
   const signature = await acct.signTypedData({
     domain: { chainId: dep.chainId, verifyingContract: addr('GovernanceMultisig') }, types, primaryType: 'SafeTx',
     message: { to: p.target, value: 0n, data: p.data, operation: 0, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: zeroAddress, refundReceiver: zeroAddress, nonce: info.nonce },
@@ -48,6 +49,13 @@ export async function sign(proposalId: number, userId: number) {
   await q('INSERT INTO gov_signatures(proposal_id,user_id,signer,nonce,signature) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',
     [proposalId, userId, acct.address, info.nonce.toString(), signature]);
   await audit(userId, '签署治理提案', { id: proposalId });
+  // 多签交易由谁发送都可以。自持密钥的董事只签内容，不必为发送再签一次
+  return finish(p, userId, info, 'self' in acct ? serviceAccount() : acct);
+}
+
+/** 签名满足门槛时执行提案 */
+async function finish(p: Row, userId: number, info: Awaited<ReturnType<typeof safeInfo>>, sender: PrivateKeyAccount) {
+  const proposalId = p.id as number;
   const sigs = await q('SELECT signer, signature FROM gov_signatures WHERE proposal_id=$1 AND nonce=$2', [proposalId, info.nonce.toString()]);
   if (sigs.length < info.threshold) return { executed: false, signed: sigs.length, threshold: info.threshold };
   sigs.sort((a, b) => (BigInt(a.signer) < BigInt(b.signer) ? -1 : 1));
@@ -55,7 +63,7 @@ export async function sign(proposalId: number, userId: number) {
   const claimed = await one("UPDATE gov_proposals SET status='executing' WHERE id=$1 AND status='open' RETURNING id", [proposalId]);
   if (!claimed) return { executed: false, signed: sigs.length, threshold: info.threshold };
   try {
-    const r = await send({ userId, account: acct }, { address: addr('GovernanceMultisig'), abi, name: 'GovernanceMultisig' }, 'execTransaction',
+    const r = await send({ userId, account: sender }, { address: addr('GovernanceMultisig'), abi, name: 'GovernanceMultisig' }, 'execTransaction',
       [p.target, 0n, p.data, 0, 0n, 0n, 0n, zeroAddress, zeroAddress, concat(sigs.map((s) => s.signature as Hex))]);
     await q("UPDATE gov_proposals SET status='executed', tx_hash=$2, error=NULL, closed_at=now() WHERE id=$1", [proposalId, r.hash]);
     return { executed: true, signed: sigs.length, threshold: info.threshold, hash: r.hash };

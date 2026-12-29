@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
-import { decodeAbiParameters, decodeEventLog, encodeAbiParameters, getAddress, keccak256, zeroAddress, type Hex } from 'viem';
+import { decodeAbiParameters, decodeEventLog, encodeAbiParameters, getAddress, hashTypedData, keccak256, zeroAddress, type Hex } from 'viem';
 import { action, need, newWallet, str, ROLES, type ActionOpts, type Role, type User } from './auth.ts';
-import { abiOf, addr, encode, has, pub, read, send, signerOf } from './chain.ts';
+import { abiOf, addr, dep, encode, has, pub, read, send, signerOf } from './chain.ts';
 import { audit, getMeta, one, q } from './db.ts';
 import { fileHash, normName, open, saltedHash, seal, sealBytes } from './crypto.ts';
 import { checkGenesis, genesisLines, requireGenesis } from './init.ts';
@@ -156,10 +156,17 @@ export function adminRoutes(app: FastifyInstance) {
   }, false, 'always');
   const navRow = async (id: unknown, status: string) => { const r = (await one('SELECT * FROM nav_reports WHERE id=$1', [intId(id)])) ?? fail('报告不存在', 'NOT_FOUND', 404); if (r.status !== status) fail('当前状态不能执行这一步', 'CLOSED', 409); return r; };
   const report = (r: any) => ({ reportHash: r.report_hash, cutoffAt: BigInt(r.cutoff_at), effectiveAt: BigInt(r.effective_at), navTotal: BigInt(r.nav_total), includedAdjustments: r.included });
+  const navTyped = (message: ReturnType<typeof report>) => ({
+    domain: { name: 'STO NavOracle', version: '1', chainId: dep.chainId, verifyingContract: addr('NavOracle') }, primaryType: 'NavReport' as const, message,
+    types: { NavReport: [{ name: 'reportHash', type: 'bytes32' }, { name: 'cutoffAt', type: 'uint64' }, { name: 'effectiveAt', type: 'uint64' }, { name: 'navTotal', type: 'uint256' }, { name: 'includedAdjustments', type: 'bytes32[]' }] as const },
+  });
   post('/nav/:id/sign', ['auditor'], async (u, _b, a) => {
     const r = await navRow(a.id, 'draft'), acct = await signerOf(u.id);
     if (acct.address.toLowerCase() !== (await read<Hex>('NavOracle', 'auditor')).toLowerCase()) fail('当前账户不是登记的审计机构', 'FORBIDDEN', 403);
-    const sig = await acct.sign({ hash: await read<Hex>('NavOracle', 'reportDigest', [report(r)]) });
+    const typed = navTyped(report(r));
+    // 与合约算出的摘要核对，两边的字段定义不一致时不签
+    if (hashTypedData(typed) !== await read<Hex>('NavOracle', 'reportDigest', [report(r)])) fail('净值报告的签名内容与合约不一致', 'DIGEST_MISMATCH', 500);
+    const sig = await acct.signTypedData(typed);
     await q("UPDATE nav_reports SET auditor_sig=$2, signed_by=$3, status='signed' WHERE id=$1 AND status='draft'", [r.id, sig, u.id]);
     await audit(u.id, '签署净值报告', { id: r.id });
   }, true, 'always');
