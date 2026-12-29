@@ -41,6 +41,7 @@ x-app: &app
   environment: &app-env
     PRODUCTION: "1"
     CHAIN_ID: ${CHAIN_ID:?}
+    CHAIN_SUBNET: ${CHAIN_SUBNET:-172.30.58}
     RPC_URL: http://node1:8545
     DEPLOYMENT_FILE: /deployment/production.json
     DEPLOYMENTS_DIR: /deployment
@@ -60,19 +61,19 @@ services:
   node1:
     <<: *besu
     volumes: ["./config:/config:ro", "./secrets/nodes/node1:/node:ro", "node1-data:/data"]
-    networks: { chain: { ipv4_address: 172.30.58.11 } }
+    networks: { chain: { ipv4_address: "${CHAIN_SUBNET:-172.30.58}.11" } }
   node2:
     <<: *besu
     volumes: ["./config:/config:ro", "./secrets/nodes/node2:/node:ro", "node2-data:/data"]
-    networks: { chain: { ipv4_address: 172.30.58.12 } }
+    networks: { chain: { ipv4_address: "${CHAIN_SUBNET:-172.30.58}.12" } }
   node3:
     <<: *besu
     volumes: ["./config:/config:ro", "./secrets/nodes/node3:/node:ro", "node3-data:/data"]
-    networks: { chain: { ipv4_address: 172.30.58.13 } }
+    networks: { chain: { ipv4_address: "${CHAIN_SUBNET:-172.30.58}.13" } }
   node4:
     <<: *besu
     volumes: ["./config:/config:ro", "./secrets/nodes/node4:/node:ro", "node4-data:/data"]
-    networks: { chain: { ipv4_address: 172.30.58.14 } }
+    networks: { chain: { ipv4_address: "${CHAIN_SUBNET:-172.30.58}.14" } }
 
   db:
     <<: *logging
@@ -100,7 +101,7 @@ services:
     cap_drop: [ALL]
     volumes: ["./secrets/app:/secrets:ro", "./deployment:/deployment:ro"]
     networks: [chain, db, web]
-    depends_on: { db: { condition: service_healthy }, node1: { condition: service_started } }
+    depends_on: { db: { condition: service_healthy }, node1: { condition: service_healthy } }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4600/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 30s
@@ -111,6 +112,7 @@ services:
   tools:
     <<: *app
     profiles: [tools]
+    logging: { driver: none } # 屏幕上的一次性密码不留在 Docker 日志里
     volumes: ["./secrets/app:/secrets", "./deployment:/deployment", "./:/work"]
     networks: [chain, db]
 
@@ -138,7 +140,7 @@ services:
 networks:
   chain:
     internal: true
-    ipam: { config: [{ subnet: 172.30.58.0/24 }] }
+    ipam: { config: [{ subnet: "${CHAIN_SUBNET:-172.30.58}.0/24" }] }
   db: { internal: true }
   web: {}
 

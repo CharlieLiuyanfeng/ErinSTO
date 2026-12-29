@@ -204,6 +204,15 @@ export async function adminActions() {
   return { market: m, companyBalance: c.available, holders, list };
 }
 
+/** 附件可能是股东的证件或司法文书。董事、合规官和审计机构可以看全部；其他岗位只能看自己上传的，以及净值报告、公司决议和对账单 */
+export async function staffMaySee(u: { id: number; role: string }, hash: string): Promise<boolean> {
+  if (['director', 'compliance', 'auditor'].includes(u.role)) return true;
+  return Boolean(await one(`SELECT 1 FROM documents d WHERE d.hash=$1 AND (d.uploaded_by=$2
+    OR EXISTS(SELECT 1 FROM nav_reports r WHERE r.report_hash=d.hash)
+    OR EXISTS(SELECT 1 FROM corporate_actions a WHERE a.resolution_hash=d.hash)
+    OR EXISTS(SELECT 1 FROM gov_proposals p WHERE p.kind='dividend' AND p.detail->>'resolutionHash'=d.hash)
+    OR EXISTS(SELECT 1 FROM events e WHERE e.contract='CashVoucher' AND e.name='Reconciled' AND e.args->>'statementHash'=d.hash))`, [hash, u.id]));
+}
 /** 股东只看到与自己有关的事项和自己的数字 */
 export async function portalActions(p: Person) {
   const rows = await q("SELECT a.*, i.offered, i.shares AS my_shares, i.status AS my_status FROM corporate_actions a JOIN corporate_items i ON i.action_id=a.id WHERE i.investor_ref=$1 AND (a.kind<>'reduce' OR a.status IN ('voting','executed')) ORDER BY a.id DESC", [p.id]);

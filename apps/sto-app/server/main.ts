@@ -5,14 +5,14 @@ import cookie from '@fastify/cookie';
 import fstatic from '@fastify/static';
 import type { Hex } from 'viem';
 import { config, ROOT } from './config.ts';
-import { closeDb, getMeta, one, openDb, setMeta } from './db.ts';
+import { audit, closeDb, getMeta, one, openDb, setMeta } from './db.ts';
 import { connect, dep, explain, onAfterTx, pub } from './chain.ts';
 import { checkSameChain, syncEvents } from './indexer.ts';
 import { checkProduction, limitLogins } from './production.ts';
 import { authRoutes, big, need } from './auth.ts';
 import { portalRoutes } from './routes-portal.ts';
 import { adminRoutes } from './routes-admin.ts';
-import { maySeeResolution } from './corporate.ts';
+import { maySeeResolution, staffMaySee } from './corporate.ts';
 import { startKeeper } from './keeper.ts';
 import { AppError } from './errors.ts';
 import { openBytes, randomHex32 } from './crypto.ts';
@@ -34,10 +34,15 @@ export async function boot() {
 }
 
 export async function buildApp() {
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' }, bodyLimit: 15 * 1024 * 1024, trustProxy: config.production }); // 正式环境只有反向代理能访问本服务
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' }, bodyLimit: 15 * 1024 * 1024, trustProxy: config.production && ((_addr: string, hop: number) => hop < 1) }); // 正式环境只有反向代理能访问本服务。只信最近一层，访客自己填的来源地址不算
   app.setReplySerializer((p) => JSON.stringify(p, big));
   await app.register(cookie);
   limitLogins(app);
+  // 同一主域名下的其他网站也算“同站”，SameSite 拦不住，所以只接受本网站页面发起的操作
+  app.addHook('onRequest', async (req) => {
+    const from = req.headers['sec-fetch-site'];
+    if (req.method !== 'GET' && from && from !== 'same-origin') throw new AppError('请从本系统的页面操作', 'CROSS_SITE', 403);
+  });
   app.addHook('onSend', async (_req, reply) => {
     reply.header('x-content-type-options', 'nosniff').header('x-frame-options', 'DENY').header('referrer-policy', 'no-referrer')
       .header('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -53,6 +58,10 @@ export async function buildApp() {
     const d = await one(`SELECT d.name,d.mime,d.content,d.sealed,EXISTS(SELECT 1 FROM nav_reports r WHERE r.report_hash=d.hash AND r.status='approved') AS public FROM documents d WHERE hash=$1`, [String(req.params.hash).toLowerCase()]);
     // 股东只能下载已通过复核的净值报告,以及与自己有关的增资、回购、减资决议
     if (!d || (req.user.role === 'shareholder' && !d.public && !(await maySeeResolution(req.user.id, String(req.params.hash).toLowerCase())))) throw new AppError('文件不存在', 'NOT_FOUND', 404);
+    if (req.user.role !== 'shareholder' && !d.public) {
+      if (!(await staffMaySee(req.user, String(req.params.hash).toLowerCase()))) throw new AppError('你的岗位不能查看这份附件', 'FORBIDDEN', 403);
+      await audit(req.user.id, '下载附件', { hash: String(req.params.hash).toLowerCase() });
+    }
     return reply.type('application/octet-stream').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`).send(d.sealed ? openBytes(Buffer.from(d.content)) : Buffer.from(d.content));
   });
   app.get('/api/health', async (_req, reply) => {

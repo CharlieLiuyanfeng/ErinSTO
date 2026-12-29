@@ -349,7 +349,7 @@ await test('资金保障:股东能看到凭证总量和最近对账,看不到公
 });
 await test('对账:凭证多于托管余额时自动暂停,多签恢复', async () => {
   const v = BigInt((await rec.get('/admin/cash')).vouchers), st = await rec.doc('对账单.txt', '虚构'), y = (c: bigint) => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
-  await rec.post('/admin/reconcile', { custodyBalance: y(v), statementHash: st }); assert.equal((await market()).halted, false);
+  await rec.post('/admin/reconcile', { custodyBalance: y(v), statementHash: st }); assert.equal((await market()).halted, false); await syncEvents(); assert.equal((await tr.req('GET', '/docs/' + st)).text.length > 0, true);
   await rec.post('/admin/reconcile', { custodyBalance: y(v - 1n), statementHash: st }); assert.equal((await market()).halted, true); await rec.post('/admin/reconcile', { custodyBalance: y(v), statementHash: st }); await govern({ kind: 'resumeCash' }); assert.equal((await market()).halted, false);
 });
 await test('结算货币:链上代码为人民币 CNY', async () => { assert.equal((await market()).currency, 'CNY'); });
