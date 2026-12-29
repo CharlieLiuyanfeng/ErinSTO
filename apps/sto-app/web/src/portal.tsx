@@ -5,6 +5,7 @@ import { PortalCapital } from './capital.tsx';
 import { PriceChart } from './chart.tsx';
 import { currencyName } from '../../shared/currency.ts';
 import { CREDIT_CODE_BAD, idLabel, normId, validCreditCode } from '../../shared/roster.ts';
+import { MyKyc } from './kyc.tsx';
 import { MyResets } from './resets.tsx';
 import { Act, blocked, Facts, Figs, int, Loading, money, mount, nav6, pct, plain, PriceScale, Secrets, Seg, Shell, short, Side, span, Table, Tag, time, toCents, useData } from './ui.tsx';
 
@@ -149,7 +150,8 @@ function Account({ live }: { live: boolean }) {
     {person ? <Facts items={[['状态', a.status === 'approved' ? <Tag c="k">已准入</Tag> : a.status === 'pending' ? <Tag c="y">审核中</Tag> : <Tag c="r">未通过</Tag>], ...(a.reason ? [['原因', a.reason] as [string, any]] : []), ['股东编号', person.memberNo || '通过后生成'], [person.kind === 'corporate' ? '企业全称' : '姓名', person.name], [idLabel(person.kind), person.idNumber], ['联系方式', person.contact], ...(person.beneficialOwner ? [['实际控制人', person.beneficialOwner] as [string, any]] : []), ['KYC 到期', person.kycExpiry ? time(person.kycExpiry).slice(0, 10) : '未设置']]} /> : <p className="mute">还没有提交准入申请。</p>}
     {can && <div style={{ marginTop: 16 }}><label className="check"><input type="checkbox" checked={corp} onChange={(e) => setCorp(e.target.checked)} /><span>以企业名义申请</span></label>
       <Act key={String(corp)} small={false} label={a ? '重新申请' : '填写准入申请'} title="准入申请" url="/portal/application" pin={false} done="已提交，等待合规官审核" note="个人信息加密保存，链上只存哈希。"
-        fields={[{ name: 'name', label: corp ? '企业全称' : '姓名' }, { name: 'idNumber', label: idLabel(corp ? 'corporate' : 'natural'), ...(corp ? { hint: '营业执照上的 18 位代码', check: (x: string) => !validCreditCode(normId(x)) && CREDIT_CODE_BAD } : {}) }, { name: 'contact', label: '联系方式' }, ...(corp ? [{ name: 'beneficialOwner', label: '实际控制人' }] : []), { name: 'noProxy', label: '我确认不存在未披露的代持', type: 'check' as const }]} body={(v) => ({ ...v, kind: corp ? 'corporate' : 'natural' })} /></div>}</section>
+        fields={[{ name: 'name', label: corp ? '企业全称' : '姓名' }, { name: 'idNumber', label: idLabel(corp ? 'corporate' : 'natural'), ...(corp ? { hint: '营业执照上的 18 位代码', check: (x: string) => !validCreditCode(normId(x)) && CREDIT_CODE_BAD } : {}) }, { name: 'contact', label: '联系方式' }, ...(corp ? [{ name: 'beneficialOwner', label: '实际控制人' }] : []), { name: 'noProxy', label: '我确认不存在未披露的代持', type: 'check' as const }]} body={(v) => ({ ...v, kind: corp ? 'corporate' : 'natural' })} /></div>}
+    {person && <MyKyc kind={person.kind} />}</section>
     <section><h2>登录与钱包</h2><Facts items={[['用户名', username], ...wallets.flatMap((w: any): [string, any][] => [[w.active ? '当前钱包' : '未启用或已停用', <span className="mono">{w.address}</span>],
       ['股权数量', <>{int(w.balance)} 枚{w.active && w.available !== w.balance && <span className="mute">（可出售 {int(w.available)} 枚）</span>}</>]])]} />
       <p className="mute" style={{ margin: '12px 0' }}>钱包密钥由系统加密托管，每次签名都需要你的交易密码。</p>

@@ -94,6 +94,18 @@ CREATE TABLE IF NOT EXISTS login_resets (
   requested_by int NOT NULL REFERENCES users(id), reviewed_by int REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(),
   reviewed_at timestamptz, done_at timestamptz, expires_at timestamptz NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_live_reset ON login_resets(user_id, kind) WHERE status IN ('pending','approved');
+-- 证件扫描件，内容为密文。不进 documents 表，因为那里的附件其他岗位也能看
+CREATE TABLE IF NOT EXISTS kyc_files (
+  id serial PRIMARY KEY, investor_ref int NOT NULL REFERENCES investors(id), kind text NOT NULL, mime text NOT NULL, size int NOT NULL,
+  content bytea NOT NULL, uploaded_by int NOT NULL REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS kyc_files_investor ON kyc_files(investor_ref);
+-- 股东的收款银行账号，开户行和账号为密文。同一人最多一个待核对、一个已核对；旧的保留备查
+CREATE TABLE IF NOT EXISTS bank_accounts (
+  id serial PRIMARY KEY, investor_ref int NOT NULL REFERENCES investors(id), account_enc text NOT NULL, status text NOT NULL, reason text,
+  decided_by int REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(), decided_at timestamptz);
+CREATE UNIQUE INDEX IF NOT EXISTS one_live_bank_account ON bank_accounts(investor_ref, status) WHERE status IN ('pending','confirmed');
+-- 登记付款时用的是哪个收款账号
+ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS bank_account_id int REFERENCES bank_accounts(id);
 CREATE TABLE IF NOT EXISTS tx_log (
   id serial PRIMARY KEY, user_id int REFERENCES users(id), idem_key text, contract text NOT NULL, fn text NOT NULL, args jsonb NOT NULL,
   status text NOT NULL, tx_hash text, error text, created_at timestamptz NOT NULL DEFAULT now());

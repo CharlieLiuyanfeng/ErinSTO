@@ -21,6 +21,7 @@
     "test:login": "node test/login.ts",
     "test:first": "node test/first-login.ts",
     "test:resets": "node test/resets.ts",
+    "test:kyc": "node test/kyc.ts",
     "test:enroll": "node test/enroll.ts",
     "test:wallet": "node test/wallet.ts",
     "test:init": "node test/init.ts",

@@ -76,7 +76,7 @@ export function Toast() {
 }
 export const toast = (m: string) => say(m);
 
-export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'check' | 'textarea' | 'password' | 'pin'; value?: any; hint?: string; options?: [string, string][]; optional?: boolean; /** 填完离开输入框后检查，返回要提示的问题 */ check?: (v: string) => string | false; /** 自定义输入控件 */ render?: (v: any, set: (v: any) => void) => ReactNode }
+export interface FieldDef { name: string; label: string; type?: 'text' | 'number' | 'date' | 'datetime-local' | 'file' | 'select' | 'scan' | 'check' | 'textarea' | 'password' | 'pin'; value?: any; hint?: string; options?: [string, string][]; optional?: boolean; /** 填完离开输入框后检查，返回要提示的问题 */ check?: (v: string) => string | false; /** 自定义输入控件 */ render?: (v: any, set: (v: any) => void) => ReactNode }
 const UNITS: [string, string][] = [['86400', '天'], ['3600', '小时'], ['60', '分钟'], ['1', '秒']];
 /** 时长输入：数字加单位两个输入框，用 toSeconds 取回秒数 */
 export function spanFields(label: string, seconds: number, hint?: string): FieldDef[] {
@@ -96,17 +96,18 @@ export function Field({ f, v, set }: { f: FieldDef; v: any; set: (v: any) => voi
   return <label className="field"><span>{f.label}{f.optional ? '（可不填）' : ''}</span>
     {f.type === 'select' ? <select {...p}>{f.options!.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
       : f.type === 'textarea' ? <textarea rows={3} {...p} />
-      : f.type === 'file' ? <input type="file" required={!f.optional} onChange={(e) => set(e.target.files?.[0] ?? null)} />
+      : f.type === 'file' || f.type === 'scan' ? <input type="file" accept={f.type === 'scan' ? 'image/jpeg,image/png,application/pdf' : undefined} required={!f.optional} onChange={(e) => set(e.target.files?.[0] ?? null)} />
       : f.type === 'pin' ? <input {...p} className="pin" type={PIN_TYPE} inputMode="numeric" autoComplete="off" spellCheck={false} onChange={(e) => set(digits(e.target.value))} />
       : <input type={f.type === 'number' ? 'text' : f.type ?? 'text'} inputMode={f.type === 'number' ? 'decimal' : undefined} autoComplete="off" {...p} />}
     {f.hint && <small>{f.hint}</small>}{bad && <small className="err" role="alert">{bad}</small>}</label>;
 }
-const upload = async (f: File) => {
+const base64 = async (f: File) => {
   if (f.size > 10 * 1024 * 1024) throw new Error('文件不能超过 10 MB');
   const b = new Uint8Array(await f.arrayBuffer()); let s = '';
   for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
-  return (await postJson('/admin/documents', { name: f.name, mime: f.type || 'application/octet-stream', content: btoa(s) })).hash as string;
+  return btoa(s);
 };
+const upload = async (f: File) => (await postJson('/admin/documents', { name: f.name, mime: f.type || 'application/octet-stream', content: await base64(f) })).hash as string;
 
 const WalletSteps = lazy(() => import('./qr.tsx').then((m) => ({ default: m.WalletSteps }))); // 只有自持密钥的人用到
 export interface ActProps {
@@ -145,7 +146,7 @@ function ActDialog(p: ActProps & { close: () => void }) {
     setBusy(true); setErr('');
     try {
       const x: any = { ...v };
-      for (const f of fields) if (f.type === 'file') x[f.name] = v[f.name] ? await upload(v[f.name]) : undefined;
+      for (const f of fields) if (f.type === 'file') x[f.name] = v[f.name] ? await upload(v[f.name]) : undefined; else if (f.type === 'scan') x[f.name] = { content: await base64(v[f.name]) };
       sent.current = { ...(p.body ? p.body(x) : x), ...(p.pin === false ? {} : { pin }) };
       const r = await postJson(p.url, sent.current, key.current);
       finish(r);
