@@ -107,7 +107,7 @@ const base64 = async (f: File) => {
   for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
   return btoa(s);
 };
-const upload = async (f: File) => (await postJson('/admin/documents', { name: f.name, mime: f.type || 'application/octet-stream', content: await base64(f) })).hash as string;
+export const upload = async (f: File, url = '/admin/documents') => (await postJson(url, { name: f.name, mime: f.type || 'application/octet-stream', content: await base64(f) })).hash as string;
 
 const WalletSteps = lazy(() => import('./qr.tsx').then((m) => ({ default: m.WalletSteps }))); // 只有自持密钥的人用到
 export interface ActProps {
@@ -160,7 +160,7 @@ function ActDialog(p: ActProps & { close: () => void }) {
     <div className="acts"><button type="button" className="b ghost" onClick={p.close}>取消，不签名</button></div></form></dialog>;
   return <dialog ref={ref} onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={p.close}><form onSubmit={go}>
     <h2>{p.title}</h2>{p.note && <p className="mute">{p.note}</p>}
-    {fields.map((f) => <Field key={f.name} f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />)}
+    {fields.map((f) => <Field key={f.name} f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: typeof x === 'function' ? x(o[f.name]) : x }))} />)}
     {facts && facts.length > 0 && <Facts items={facts} />}
     {p.pin !== false && <Field f={{ name: 'pin', label: '交易密码', type: 'pin', hint: '6 位数字，用于确认本次签名' }} v={pin} set={setPin} />}
     {err && <p className="err" role="alert">{err}</p>}

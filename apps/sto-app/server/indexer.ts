@@ -3,7 +3,7 @@ import { abiOf, dep, pub } from './chain.ts';
 import type { ContractName } from './config.ts';
 import { getMeta, q, setMeta, tx, type Q } from './db.ts';
 
-const NAMES: ContractName[] = ['IdentityRegistry', 'ShareToken', 'NavOracle', 'ShareExchange', 'CashVoucher', 'DividendDistributor', 'CaseController', 'CorporateActions'];
+const NAMES: ContractName[] = ['IdentityRegistry', 'ShareToken', 'NavOracle', 'ShareExchange', 'CashVoucher', 'DividendDistributor', 'CaseController', 'CorporateActions', 'ShareholderMeeting'];
 const CHUNK = 2000n;
 let running: Promise<void> | null = null;
 let again = false;
@@ -62,6 +62,12 @@ async function project(t: Q, from: bigint, to: bigint): Promise<void> {
     const step = { 'CashVoucher.DepositProposed': ['declared', 'proposed'], 'CashVoucher.DepositConfirmed': ['proposed', 'confirmed'], 'CashVoucher.DepositRejected': ['proposed', 'rejected'], 'CashVoucher.DepositReversed': ['confirmed', 'reversed'] }[on];
     if (step) await t.query('UPDATE deposits SET status=$3, updated_at=now() WHERE bank_ref=$1 AND status=$2', [a.bankRef, ...step]);
     else if (contract === 'CorporateActions') await corporateDone(t, name, a, tx_hash, ts);
+    else if (on === 'ShareholderMeeting.MeetingProposed' || on === 'ShareholderMeeting.MeetingConvened') await t.query("UPDATE meetings SET chain_id=$2, status='onchain' WHERE notice_hash=$1", [a.noticeHash, a.meetingId]);
+    else if (on === 'ShareholderMeeting.DirectorsChanged') {
+      // 当选人的账户在候选时已建好但停用。离任的立即停用并退出登录
+      await t.query("UPDATE users SET disabled=false WHERE role='director' AND id IN (SELECT user_id FROM wallets WHERE lower(address)=lower($1))", [a.added]);
+      for (const u of await t.query("UPDATE users SET disabled=true WHERE role='director' AND id IN (SELECT user_id FROM wallets WHERE lower(address)=lower($1)) RETURNING id", [a.removed])) await t.query('DELETE FROM sessions WHERE user_id=$1', [u.id]);
+    }
     else if (on === 'IdentityRegistry.InvestorRegistered') {
       const [inv] = await t.query("UPDATE investors SET status='approved', kyc_expiry=$2, decided_at=coalesce(decided_at,now()) WHERE investor_id=$1 RETURNING user_id", [a.investorId, a.kycExpiry]);
       if (inv) {
@@ -83,12 +89,12 @@ async function project(t: Q, from: bigint, to: bigint): Promise<void> {
   }
 }
 
-/** 增资、回购、减资以链上事件为完成依据。增资和减资各用一份决议,回购再加钱包、数量和价格识别 */
+/** 增资、回购、减资以链上事件为完成依据。每份股东会决议只能执行一次,以决议编号识别;没有股东会功能的旧记录用决议文件的哈希,回购再加钱包、数量和价格 */
 async function corporateDone(t: Q, name: string, a: any, txHash: string, ts: string): Promise<void> {
   const kind = { CapitalIncreased: 'issue', CapitalReduced: 'reduce', SharesBoughtBack: 'buyback' }[name];
   if (!kind) return;
-  const rows = await t.query(`UPDATE corporate_actions c SET status='executed', tx_hash=$3, executed_at=$4 WHERE kind=$1 AND resolution_hash=$2 AND status<>'cancelled'
+  const rows = await t.query(`UPDATE corporate_actions c SET status='executed', tx_hash=$3, executed_at=$4 WHERE kind=$1 AND coalesce(resolution_id, resolution_hash)=$2 AND status<>'cancelled'
     AND (kind<>'buyback' OR (price=$5 AND EXISTS (SELECT 1 FROM corporate_items i WHERE i.action_id=c.id AND lower(i.wallet)=$6 AND i.shares=$7))) RETURNING proposal_id`,
-    [kind, a.resolutionHash, txHash, ts, a.price ?? '', String(a.wallet ?? '').toLowerCase(), a.shares]);
+    [kind, a.resolutionId, txHash, ts, a.price ?? '', String(a.wallet ?? '').toLowerCase(), a.shares]);
   for (const r of rows) await t.query("UPDATE gov_proposals SET status='executed', tx_hash=$2, error=NULL, closed_at=now() WHERE id=$1 AND status IN ('open','executing')", [r.proposal_id, txHash]);
 }

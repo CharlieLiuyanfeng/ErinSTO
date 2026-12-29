@@ -68,6 +68,19 @@ CREATE TABLE IF NOT EXISTS corporate_actions (
   tx_hash text, executed_at bigint, created_by int REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now());
 -- 减资公示期(秒)。closes_at 对减资是公示截止时间。旧版发起的减资两项都是 0
 ALTER TABLE corporate_actions ADD COLUMN IF NOT EXISTS notice_seconds bigint NOT NULL DEFAULT 0;
+-- 所依据的股东会决议编号(链上),resolution_hash 是对应的决议文件。有股东会功能之前的记录为空
+ALTER TABLE corporate_actions ADD COLUMN IF NOT EXISTS resolution_id text;
+CREATE UNIQUE INDEX IF NOT EXISTS one_live_resolution ON corporate_actions(resolution_id) WHERE status <> 'cancelled';
+-- 股东会。票数和结果都以合约为准,这里只存文字和文件。chain_id 是合约里的会议编号
+CREATE TABLE IF NOT EXISTS meetings (
+  id serial PRIMARY KEY, chain_id int UNIQUE, title text NOT NULL, notice_hash text UNIQUE NOT NULL REFERENCES documents(hash), minutes_hash text REFERENCES documents(hash),
+  status text NOT NULL, proposal_id int REFERENCES gov_proposals(id), created_by int NOT NULL REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS meeting_motions (
+  meeting_id int NOT NULL REFERENCES meetings(id), idx int NOT NULL, matter text NOT NULL, title text NOT NULL, body text NOT NULL,
+  evidence_hash text REFERENCES documents(hash), terms jsonb NOT NULL, decision_hash text REFERENCES documents(hash), PRIMARY KEY (meeting_id, idx));
+-- 股东第一次打开会议通知的时间
+CREATE TABLE IF NOT EXISTS meeting_views (
+  meeting_id int NOT NULL REFERENCES meetings(id), investor_ref int NOT NULL REFERENCES investors(id), viewed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (meeting_id, investor_ref));
 CREATE TABLE IF NOT EXISTS corporate_items (
   action_id int NOT NULL REFERENCES corporate_actions(id), investor_ref int NOT NULL REFERENCES investors(id), offered text NOT NULL, shares text,
   status text NOT NULL, wallet text, consent text, responded_at timestamptz, PRIMARY KEY (action_id, investor_ref));

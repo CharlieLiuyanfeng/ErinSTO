@@ -4,6 +4,7 @@ import { dryRun, has, nowOnChain, read, send } from './chain.ts';
 import { distributions, orders } from './views.ts';
 import { syncEvents, events } from './indexer.ts';
 import { AppError } from './errors.ts';
+import { ensureFiles, meetingJobs } from './meeting.ts';
 
 /** 定时任务。只调用任何人都能调用的函数,重复执行不会出错;失败只记日志,下一轮重试。 */
 export function startKeeper(key: Hex, seconds: number, log: (m: string) => void): () => void {
@@ -21,6 +22,7 @@ export function startKeeper(key: Hex, seconds: number, log: (m: string) => void)
     try {
       await syncEvents();
       const now = await nowOnChain();
+      if (has('ShareholderMeeting')) { for (const j of await meetingJobs()) await run(j.name, 'ShareholderMeeting', j.fn, j.args); await ensureFiles(); }
       // 先除息,再让到期的净值或区间生效,最后处理挂单
       if (has('DividendDistributor')) for (const d of await distributions()) if (d.status === 'approved' && d.recordAt < now) await run(`第 ${d.id} 次分红生成快照`, 'DividendDistributor', 'finalizeSnapshot', [BigInt(d.id)]);
       // 合约已推算出、但还没有写入的价格版本

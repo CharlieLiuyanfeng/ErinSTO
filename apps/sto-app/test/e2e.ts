@@ -13,6 +13,7 @@ const { closeDb, q } = await import('../server/db.ts');
 const { syncEvents } = await import('../server/indexer.ts');
 const { startKeeper } = await import('../server/keeper.ts');
 const { config } = await import('../server/config.ts');
+const { assembly } = await import('./assembly.ts');
 const { Client, Refused, until, PASSWORD } = await import('../scripts/client.ts');
 if (process.env.SELF_CUSTODY === '1') { const { Device } = await import('./device.ts'), d = new Device(); Client.device = (ask) => d.sign(ask.frames); } // 董事和审计机构用模拟的硬件钱包签名
 
@@ -369,16 +370,20 @@ const signAll = async (id: number) => { await dir[0].post(`/admin/proposals/${id
 const companyCash = async () => BigInt((await dir[0].get('/admin/capital')).companyBalance);
 const fundCompany = async (amount: string, bankRef: string) => { await tr.post('/admin/deposits', { amount, payer: '示例公司', bankRef }); const d = (await tr.get('/admin/cash')).deposits.find((x: any) => x.bankRef === bankRef); await tr.post(`/admin/deposits/${d.id}/propose`, { amount, payer: '示例公司', bankRef }); await rv.post(`/admin/deposits/${d.id}/confirm`, { amount, bankRef }); };
 const later = async (s = 3600) => (await market()).now + s;
-let resNo = 0; const resolution = () => dir[0].doc('决议.txt', `虚构决议 ${++resNo}`);
+const { adopt } = assembly(app, dir.slice(0, 3));
+/** 先由股东会通过,返回发起股本变动用的参数 */
+const passed = async (...motions: any[]): Promise<{ resolutionId: string; decisionHash: string }[]> => adopt(motions.map((m) => ({ body: '虚构议案', ...m })));
 
 await test('增资:本人确认后才能提交,收款与发行同时完成,净值按公式重算', async () => {
-  const ev = await resolution(), m0 = await market(), [i2, i3, i4] = await Promise.all([h2, h3, h4].map(invId)), c0 = await companyCash(), b2 = await pos(h2), b3 = await pos(h3);
-  const body = { kind: 'issue', name: '示例增资', price: '9.00', closesAt: await later(), evidenceHash: ev, offers: [{ investor: i2, shares: '100' }, { investor: i3, shares: '50' }, { investor: i4, shares: '30' }] };
+  const m0 = await market(), [i2, i3, i4] = await Promise.all([h2, h3, h4].map(invId)), c0 = await companyCash(), b2 = await pos(h2), b3 = await pos(h3);
+  const motion = { matter: 'issue', title: '示例增资', price: '9.00', offers: [{ investor: i2, shares: '100' }, { investor: i3, shares: '50' }, { investor: i4, shares: '30' }] };
+  await refused(dir[0].post('/admin/capital', { ...motion, kind: 'issue', name: '绕过股东会', evidenceHash: '0x' + '1'.repeat(64) }), 'BAD_REQUEST'); await refused(dir[0].post('/admin/capital', { resolutionId: '0x' + '1'.repeat(64), closesAt: await later() }), 'NoResolution');
+  await refused(dir[0].post('/admin/meetings', { title: 'x', duration: 3600, motions: [{ body: 'x', ...motion, offers: [motion.offers[0], motion.offers[0]] }] }), 'BAD_REQUEST');
+  const [{ resolutionId, decisionHash: ev }] = await passed(motion), body = { resolutionId, closesAt: await later() };
   await refused(comp.post('/admin/capital', body), 'FORBIDDEN');
-  await refused(dir[0].post('/admin/capital', { ...body, offers: [body.offers[0], body.offers[0]] }), 'BAD_REQUEST');
   const { id } = await dir[0].post('/admin/capital', body);
-  await refused(dir[0].post('/admin/capital', body), 'EXISTS');
-  assert.equal((await h2.get('/portal/summary')).invites, 1); assert.ok((await h2.req('GET', '/docs/' + ev)).text.includes('虚构决议')); await refused(n1.req('GET', '/docs/' + ev), 'NOT_FOUND');
+  await refused(dir[0].post('/admin/capital', body), 'EXISTS'); assert.equal((await dir[0].get('/admin/capital')).resolutions.length, 0);
+  assert.equal((await h2.get('/portal/summary')).invites, 1); assert.ok((await h2.req('GET', '/docs/' + ev)).text.includes('示例增资')); if ((await pos(n1)).balance === '0') await refused(n1.req('GET', '/docs/' + ev), 'NOT_FOUND');
   assert.equal((await n1.get('/portal/capital')).list.length, 0); await refused(n1.post(`/portal/capital/${id}/respond`, { accept: true, shares: '1', price: '9' }), 'NOT_FOUND');
   await refused(dir[0].post(`/admin/capital/${id}/submit`), 'WAITING');
   await refused(h2.post(`/portal/capital/${id}/respond`, { accept: true, shares: '101', price: '9' }), 'STALE'); await refused(h2.post(`/portal/capital/${id}/respond`, { accept: true, shares: '100', price: '8' }), 'STALE');
@@ -390,23 +395,24 @@ await test('增资:本人确认后才能提交,收款与发行同时完成,净�
   assert.equal(BigInt(a2.balance) - BigInt(b2.balance), 100n); assert.equal(BigInt(a3.balance) - BigInt(b3.balance), 20n); assert.equal(BigInt(b2.cash.available) - BigInt(a2.cash.available), 90000n); assert.equal(BigInt(b3.cash.available) - BigInt(a3.cash.available), 18000n);
   assert.equal(BigInt(m1.supply) - BigInt(m0.supply), 120n); assert.equal((await companyCash()) - c0, 108000n); assert.equal(x.status, 'executed'); assert.ok(x.tx);
   assert.ok(BigInt(m1.price.navPerToken) <= BigInt(m0.price.navPerToken)); assert.equal((await h2.get('/portal/cash')).ledger[0].what, '增资认购款');
-  await refused(dir[0].post(`/admin/capital/${id}/submit`), 'CLOSED'); await refused(dir[0].post('/admin/capital', { ...body, closesAt: await later() }), 'EXISTS');
+  await refused(dir[0].post(`/admin/capital/${id}/submit`), 'CLOSED'); await refused(dir[0].post('/admin/capital', { ...body, closesAt: await later() }), 'NoResolution');
 });
 await test('增资:资金不足不能确认;取消后同意作废;新股东可以认购', async () => {
   const [i4, in1] = await Promise.all([h4, n1].map(invId)), cash = BigInt((await pos(h4)).cash.available), big = (cash / 1000n + 10n).toString();
-  const a = (await dir[0].post('/admin/capital', { kind: 'issue', name: '示例增资二', price: '10', closesAt: await later(), evidenceHash: await resolution(), offers: [{ investor: i4, shares: big }, { investor: in1, shares: '5' }] })).id;
+  const [r2, r3] = await passed({ matter: 'issue', title: '示例增资二', price: '10', offers: [{ investor: i4, shares: big }, { investor: in1, shares: '5' }] }, { matter: 'issue', title: '示例增资三', price: '10', offers: [{ investor: i4, shares: '5' }, { investor: in1, shares: '5' }] });
+  const a = (await dir[0].post('/admin/capital', { resolutionId: r2.resolutionId, closesAt: await later() })).id;
   await refused(h4.post(`/portal/capital/${a}/respond`, { accept: true, shares: big, price: '10' }), 'InsufficientFunds'); await n1.post(`/portal/capital/${a}/respond`, { accept: true, shares: '5', price: '10' });
   await dir[1].post(`/admin/capital/${a}/cancel`); await refused(n1.post(`/portal/capital/${a}/respond`, { accept: true, shares: '5', price: '10' }), 'CLOSED'); await refused(dir[0].post(`/admin/capital/${a}/submit`), 'CLOSED');
   assert.equal((await q('SELECT 1 FROM corporate_items WHERE action_id=$1 AND consent IS NOT NULL', [a])).length, 0);
   // 截止时间已过时,只有已确认的人参与
-  const b = (await dir[0].post('/admin/capital', { kind: 'issue', name: '示例增资三', price: '10', closesAt: await later(8), evidenceHash: await resolution(), offers: [{ investor: i4, shares: '5' }, { investor: in1, shares: '5' }] })).id, n0 = await pos(n1);
+  const b = (await dir[0].post('/admin/capital', { resolutionId: r3.resolutionId, closesAt: await later(8) })).id, n0 = await pos(n1);
   await n1.post(`/portal/capital/${b}/respond`, { accept: true, shares: '5', price: '10' }); await until('答复截止', async () => (await capital(b)).waiting === false);
   await refused(h4.post(`/portal/capital/${b}/respond`, { accept: true, shares: '5', price: '10' }), 'CLOSED'); await signAll((await dir[0].post(`/admin/capital/${b}/submit`)).proposalId); assert.equal(BigInt((await pos(n1)).balance) - BigInt(n0.balance), 5n);
 });
 await test('回购:须股东签名和公司资金,付款与注销同时完成', async () => {
-  const i2 = await invId(h2), m0 = await market(), price = plainPrice(m0.price.minPrice), ev = await resolution(), body = { kind: 'buyback', name: '示例回购', closesAt: await later(), evidenceHash: ev, offers: [{ investor: i2, shares: '40' }] };
-  await refused(dir[0].post('/admin/capital', { ...body, price: plainPrice(String(BigInt(m0.price.maxPrice) + 1n)) }), 'PriceOutOfBand');
-  const { id } = await dir[0].post('/admin/capital', { ...body, price }); await refused(dir[0].post(`/admin/capital/${id}/submit`), 'WAITING');
+  const i2 = await invId(h2), m0 = await market(), price = plainPrice(m0.price.minPrice), motion = { matter: 'buyback', title: '示例回购', body: '虚构议案', investor: i2, shares: '40' };
+  await refused(dir[0].post('/admin/meetings', { title: 'x', duration: 3600, motions: [{ ...motion, price: plainPrice(String(BigInt(m0.price.maxPrice) + 1n)) }] }), 'PriceOutOfBand');
+  const [{ resolutionId }] = await passed({ ...motion, price }), { id } = await dir[0].post('/admin/capital', { resolutionId, closesAt: await later() }); await refused(dir[0].post(`/admin/capital/${id}/submit`), 'WAITING');
   await refused(h2.post(`/portal/capital/${id}/respond`, { accept: true, shares: '39', price }), 'STALE'); await h2.post(`/portal/capital/${id}/respond`, { accept: true, shares: '40', price });
   // 公司先出金,余额不足时不能提交;入金后可以
   const left = await companyCash(); await govern({ kind: 'companyWithdraw', amount: plainPrice(String(left)), purpose: '演练' }); assert.equal(await companyCash(), 0n);
@@ -424,17 +430,17 @@ await test('减资公示:默认 45 天且可设置,期满前不能提交,改设�
   for (const c of [comp, h2]) await refused(c.post('/admin/capital/notice', { seconds: 1 }), 'FORBIDDEN');
   for (const seconds of [0, 1.5, 366 * 86400]) await refused(dir[0].post('/admin/capital/notice', { seconds }), 'BAD_REQUEST');
   await refused(dir[0].post('/admin/capital/notice', { seconds: 60, pin: '000000' }), 'BAD_SECRET');
-  const ev = await resolution(), body = { kind: 'reduce', name: '示例公示', shares: '10', price: '1', evidenceHash: ev };
+  const [{ resolutionId, decisionHash: ev }] = await passed({ matter: 'reduce', title: '示例公示', shares: '10', price: '1' }), body = { resolutionId };
   const { id } = await dir[0].post('/admin/capital', body), x = await capital(id), now = (await market()).now;
   assert.equal(x.notice, 45 * 86400); assert.equal(x.waiting, true); assert.ok(Math.abs(x.closesAt - now - 45 * 86400) < 60);
   await dir[0].post('/admin/capital/notice', { seconds: 15 }); assert.equal((await market()).reduceNotice, 15); assert.equal((await capital(id)).closesAt, x.closesAt);
   await refused(dir[0].post(`/admin/capital/${id}/submit`), 'IN_NOTICE');
   // 在册股东能看到公示和决议,未持股的人看不到
-  const n = (await h2.get('/portal/capital')).notices; assert.equal(n.length, 1); assert.equal(n[0].shares, '10'); assert.equal((await h2.get('/portal/summary')).notices, 1); assert.ok((await h2.req('GET', '/docs/' + ev)).text.includes('虚构决议'));
+  const n = (await h2.get('/portal/capital')).notices; assert.equal(n.length, 1); assert.equal(n[0].shares, '10'); assert.equal((await h2.get('/portal/summary')).notices, 1); assert.ok((await h2.req('GET', '/docs/' + ev)).text.includes('示例公示'));
   assert.equal((await n1.get('/portal/capital')).notices.length, (await pos(n1)).balance === '0' ? 0 : 1);
-  await dir[0].post(`/admin/capital/${id}/cancel`); assert.equal((await h2.get('/portal/capital')).notices.length, 0); await refused(h2.req('GET', '/docs/' + ev), 'NOT_FOUND');
+  await dir[0].post(`/admin/capital/${id}/cancel`); assert.equal((await h2.get('/portal/capital')).notices.length, 0);
   // 取消后可以用同一份决议按新的公示期重新发起
-  const again = (await dir[0].post('/admin/capital', body)).id, todo = async () => (await dir[0].get('/admin/overview')).todos.find((t: any) => t.page === 'capital')?.n ?? 0;
+  const again = (await dir[0].post('/admin/capital', body)).id, todo = async () => (await dir[0].get('/admin/overview')).todos.find((t: any) => /可以提交多签/.test(t.text))?.n ?? 0;
   const before = await todo(); await refused(dir[0].post(`/admin/capital/${again}/submit`), 'IN_NOTICE');
   await until('公示期满', async () => !(await capital(again)).waiting); assert.equal(await todo(), before + 1);
   const { proposalId } = await dir[0].post(`/admin/capital/${again}/submit`); assert.match((await dir[0].get('/admin/proposals')).items.find((p: any) => p.id === proposalId).title, /已公示 15 秒/);
@@ -442,7 +448,7 @@ await test('减资公示:默认 45 天且可设置,期满前不能提交,改设�
 });
 await test('减资:等比注销并退款,撤销全部挂单;签署期间持股变化须重新提交', async () => {
   await dir[0].post('/admin/capital/notice', { seconds: 5 });
-  const m0 = await market(), lo = plainPrice(m0.price.minPrice), total = 10000n, { id } = await dir[0].post('/admin/capital', { kind: 'reduce', name: '示例减资', shares: String(total), price: '2.50', evidenceHash: await resolution() });
+  const m0 = await market(), lo = plainPrice(m0.price.minPrice), total = 10000n, [{ resolutionId }] = await passed({ matter: 'reduce', title: '示例减资', shares: String(total), price: '2.50' }), { id } = await dir[0].post('/admin/capital', { resolutionId });
   assert.equal((await capital(id)).items.reduce((s: bigint, i: any) => s + BigInt(i.shares), 0n), total); assert.ok(!(await h2.get('/portal/capital')).list.some((x: any) => x.id === id));
   await until('公示期满', async () => !(await capital(id)).waiting);
   const p1 = (await dir[0].post(`/admin/capital/${id}/submit`)).proposalId; await dir[0].post(`/admin/proposals/${p1}/sign`);

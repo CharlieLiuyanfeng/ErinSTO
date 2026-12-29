@@ -1,16 +1,18 @@
 import type { Hex } from 'viem';
-import { getAddress } from 'viem';
-import { encode, nowOnChain, read, signerOf } from './chain.ts';
+import { decodeAbiParameters, getAddress } from 'viem';
+import { encode, has, nowOnChain, read, signerOf } from './chain.ts';
 import { audit, one, q, tx, type Row } from './db.ts';
 import { AppError, fail } from './errors.ts';
 import { propose } from './gov.ts';
 import { syncEvents } from './indexer.ts';
+import { capitalResolutions, needMeeting } from './meeting.ts';
 import { market, people, personOfUser, type Person } from './views.ts';
 import { allocate, navAfter } from '../shared/capital.ts';
 import { span } from '../shared/duration.ts';
 
 /**
  * 增资、回购、减资。
+ * 都须先由股东会通过：对象、数量和价格取自决议，合约执行时逐项核对，一份决议只能执行一次。
  * 合约只允许治理多签执行，付款、股本变化和净值重算在同一笔交易内完成。
  * 增资从认购人账户扣款，合约逐一核对认购人对股数、价格和决议的签名，没有本人签名不能扣款。
  * 减资发起后先公示，公示期满才能提交多签。时长在发起时定下，之后改设置不影响已发起的减资。
@@ -23,35 +25,39 @@ const approved = async () => (await people()).filter((p) => p.status === 'approv
 const company = async () => { const id = await read<Hex>('CashVoucher', 'companyAccount'); return { id, available: await read<bigint>('CashVoucher', 'availableOf', [id]) }; };
 const itemsOf = (id: number) => q('SELECT * FROM corporate_items WHERE action_id=$1 ORDER BY investor_ref', [id]);
 
-export interface NewAction { kind: Kind; name: string; price: bigint; shares: bigint; /** 增资和回购的答复截止时间；减资按公示期设置计算 */ closesAt: number; resolutionHash: Hex; offers: { investor: number; shares: bigint }[] }
-export async function createAction(userId: number, a: NewAction): Promise<number> {
-  const ps = new Map((await approved()).map((p) => [p.id, p])), m = await market();
-  if (a.kind !== 'reduce') {
-    if (a.closesAt <= m.now) fail('答复截止时间必须晚于当前时间');
-    if (!a.offers.length) fail('请填写认购人');
-    if (new Set(a.offers.map((x) => x.investor)).size !== a.offers.length) fail('同一名认购人只能填写一次');
-    for (const x of a.offers) if (!ps.has(x.investor)) fail('只能选择已准入的股东或投资人');
-  }
-  if (a.kind !== 'issue' && a.shares >= m.supply) fail('不能把总股本减到 0', 'InvalidSupply', 409);
-  if (a.kind === 'buyback') {
-    const p = ps.get(a.offers[0].investor)!, held = await read<bigint>('ShareToken', 'balanceOfInvestor', [p.investorId]);
-    if (a.shares > held) fail(`${p.memberNo} 只持有 ${held} 枚`, 'InsufficientAvailable', 409);
-    // 净值过期时合约允许按决议价回购，其余状态须在区间内
-    if (m.navState === 1 && m.price && (a.price < m.price.minPrice || a.price > m.price.maxPrice)) fail(`价格 ${yuan(a.price)} 超出允许区间 ${yuan(m.price.minPrice)} 至 ${yuan(m.price.maxPrice)}`, 'PriceOutOfBand', 409);
-  }
-  const notice = a.kind === 'reduce' ? m.reduceNotice : 0, closesAt = a.kind === 'reduce' ? m.now + notice : a.closesAt;
-  if (a.kind === 'reduce') await reduction(a.shares, a.price); // 提前暴露无法等比分配的情况
+/** 按已通过的股东会决议发起。对象、数量和价格都取自决议，不能另填；执行时合约还会逐项核对 */
+export async function createAction(userId: number, b: { resolutionId: Hex; /** 增资和回购的答复截止时间；减资按公示期设置计算 */ closesAt: number }): Promise<number> {
+  needMeeting();
+  const r = (await capitalResolutions()).find((x) => x.resolutionId === b.resolutionId) ?? fail('没有可以执行的股东会决议。增资、回购和减资须先由股东会通过', 'NoResolution', 409);
+  const ps = new Map((await approved()).map((p) => [p.investorId, p])), m = await market(), { kind } = r;
+  const person = (id: Hex) => ps.get(id) ?? fail('决议里的对象不在已准入的名单中', 'NOT_FOUND', 409);
+  let price: bigint, offers: { investor: number; shares: bigint }[] = [], shares: bigint;
+  if (kind === 'issue') {
+    const [p, ids, ns] = decodeAbiParameters([{ type: 'uint256' }, { type: 'bytes32[]' }, { type: 'uint256[]' }], r.params);
+    price = p; offers = ids.map((x, n) => ({ investor: person(x).id, shares: ns[n] })); shares = ns.reduce((s, x) => s + x, 0n);
+  } else if (kind === 'buyback') {
+    const [x, n, p] = decodeAbiParameters([{ type: 'bytes32' }, { type: 'uint256' }, { type: 'uint256' }], r.params);
+    price = p; shares = n; offers = [{ investor: person(x).id, shares: n }];
+  } else [shares, price] = decodeAbiParameters([{ type: 'uint256' }, { type: 'uint256' }], r.params);
+  if (kind !== 'reduce' && b.closesAt <= m.now) fail('答复截止时间必须晚于当前时间');
+  if (kind !== 'issue' && shares >= m.supply) fail('不能把总股本减到 0', 'InvalidSupply', 409);
+  const notice = kind === 'reduce' ? m.reduceNotice : 0, closesAt = kind === 'reduce' ? m.now + notice : b.closesAt;
+  if (kind === 'reduce') await reduction(shares, price); // 提前暴露无法等比分配的情况
   return tx(async (t) => {
-    // 决议哈希是链上识别一次增资或减资的依据，不能共用，否则无法防止重复执行
-    const same = await t.query("SELECT a.kind, a.price, i.investor_ref, i.offered FROM corporate_actions a LEFT JOIN corporate_items i ON i.action_id=a.id WHERE a.resolution_hash=$1 AND a.status<>'cancelled'", [a.resolutionHash]);
-    if (a.kind !== 'buyback' && same.some((r) => r.kind !== 'buyback')) fail('这份决议文件已经用于另一次增资或减资，请上传本次的决议文件', 'EXISTS', 409);
-    if (a.kind === 'buyback' && same.some((r) => r.kind === 'buyback' && r.investor_ref === a.offers[0].investor && r.offered === a.shares.toString() && r.price === a.price.toString())) fail('同一份决议下已有完全相同的回购', 'EXISTS', 409);
-    const [r] = await t.query("INSERT INTO corporate_actions(kind,name,price,shares,closes_at,resolution_hash,status,created_by,notice_seconds) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$8) RETURNING id",
-      [a.kind, a.name, a.price.toString(), a.shares.toString(), closesAt, a.resolutionHash, userId, notice]);
-    for (const x of a.offers) await t.query("INSERT INTO corporate_items(action_id,investor_ref,offered,status) VALUES ($1,$2,$3,'invited')", [r.id, x.investor, x.shares.toString()]);
-    await t.query('INSERT INTO audit(user_id,action,detail) VALUES ($1,$2,$3)', [userId, `发起${KIND_NAME[a.kind]}`, JSON.stringify({ id: r.id, name: a.name })]);
-    return r.id as number;
+    const [n] = await t.query("INSERT INTO corporate_actions(kind,name,price,shares,closes_at,resolution_hash,resolution_id,status,created_by,notice_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7,'open',$8,$9) ON CONFLICT DO NOTHING RETURNING id",
+      [kind, r.title, price.toString(), shares.toString(), closesAt, r.decisionHash, r.resolutionId, userId, notice]);
+    if (!n) fail('这份决议已经在执行中', 'EXISTS', 409);
+    for (const x of offers) await t.query("INSERT INTO corporate_items(action_id,investor_ref,offered,status) VALUES ($1,$2,$3,'invited')", [n.id, x.investor, x.shares.toString()]);
+    await t.query('INSERT INTO audit(user_id,action,detail) VALUES ($1,$2,$3)', [userId, `发起${KIND_NAME[kind]}`, JSON.stringify({ id: n.id, name: r.title })]);
+    return n.id as number;
   });
+}
+/** 合约识别一次股本变动用的编号 */
+const rid = (a: Row) => (a.resolution_id ?? a.resolution_hash) as Hex;
+/** 已通过、还没有发起执行的决议 */
+export async function pendingResolutions() {
+  const used = new Set((await q("SELECT resolution_id FROM corporate_actions WHERE status<>'cancelled' AND resolution_id IS NOT NULL")).map((r) => r.resolution_id));
+  return (await capitalResolutions()).filter((r) => !used.has(r.resolutionId)).map(({ params: _, ...r }) => r);
 }
 
 export async function cancelAction(userId: number, id: number): Promise<void> {
@@ -77,11 +83,11 @@ export async function respond(userId: number, p: Person, id: number, b: { accept
     if (a.kind === 'buyback') {
       const free = await read<bigint>('ShareToken', 'availableOf', [wallet]);
       if (free < shares) fail(`可出售数量不足：需要 ${shares} 枚，可用 ${free} 枚。请先撤销挂单`, 'InsufficientAvailable', 409);
-      consent = await acct.sign({ hash: await read<Hex>('CorporateActions', 'buybackDigest', [wallet, shares, price, a.resolution_hash]) });
+      consent = await acct.sign({ hash: await read<Hex>('CorporateActions', 'buybackDigest', [wallet, shares, price, rid(a)]) });
     } else {
       const cash = await read<bigint>('CashVoucher', 'availableOf', [p.investorId]), need = shares * price;
       if (cash < need) fail(`可用资金不足：需要 ${yuan(need)} 元，可用 ${yuan(cash)} 元。请先入金`, 'InsufficientFunds', 409);
-      consent = await acct.sign({ hash: await read<Hex>('CorporateActions', 'subscriptionDigest', [wallet, shares, price, a.resolution_hash]) });
+      consent = await acct.sign({ hash: await read<Hex>('CorporateActions', 'subscriptionDigest', [wallet, shares, price, rid(a)]) });
     }
   }
   // 与提交多签互斥：只有事项仍在征询中才写入
@@ -116,7 +122,7 @@ async function reduction(total: bigint, price: bigint) {
 interface Call { fn: string; args: unknown[]; title: string; lines: string[]; rows: { ref: number; shares: bigint }[] }
 /** 由记录和当前链上状态生成合约调用。提交和每次签署时各算一遍，结果必须相同 */
 async function callOf(a: Row): Promise<Call> {
-  const price = BigInt(a.price), hash = a.resolution_hash as Hex;
+  const price = BigInt(a.price), hash = rid(a);
   const needCompany = async (v: bigint) => { const c = await company(); if (c.available < v) fail(`公司账户余额不足：需要 ${yuan(v)} 元，现有 ${yuan(c.available)} 元。请先由出纳录入公司款项并复核`, 'InsufficientFunds', 409); };
   if (a.kind === 'reduce') {
     const r = await reduction(BigInt(a.shares), price), paid = BigInt(a.shares) * price;
@@ -201,7 +207,7 @@ export async function adminActions() {
     const nav = m.price && a.status !== 'executed' && a.status !== 'cancelled' && shares > 0n ? navAfter(m.price.navPerToken, m.supply, out ? -shares : shares, out ? -shares * price : shares * price) : null;
     return { ...base(a), planned: BigInt(a.shares), shares, amount: shares * price, items, problem, navAfter: nav, waiting: Number(a.closes_at) > m.now && (a.kind === 'reduce' || items.some((i) => i.status === 'invited')) };
   }));
-  return { market: m, companyBalance: c.available, holders, list };
+  return { market: m, companyBalance: c.available, holders, list, resolutions: await pendingResolutions(), deployed: has('ShareholderMeeting') };
 }
 
 /** 附件可能是股东的证件或司法文书。董事、合规官和审计机构可以看全部；其他岗位只能看自己上传的，以及净值报告、公司决议和对账单 */
