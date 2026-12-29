@@ -17,7 +17,8 @@ export type Role = typeof ROLES[number];
 export interface User { id: number; username: string; role: Role; display_name: string; /** 还在用一次性密码 */ first: boolean }
 declare module 'fastify' { interface FastifyRequest { user: User } }
 
-const COOKIE = 'sto_session';
+// __Host- 前缀:浏览器不接受同一主域名下其他网站（如 crm）代设的会话
+const COOKIE = config.secureCookie ? '__Host-sto_session' : 'sto_session';
 const MAX_FAIL = 5, LOCK_MIN = 15;
 /** 股东登录连续错误这么多次后，须填图形验证码；隔一天没有再错就重新计 */
 const CAPTCHA_AFTER = 2;
@@ -143,7 +144,7 @@ export function authRoutes(app: FastifyInstance) {
   app.post('/api/logout', async (req, reply) => {
     const t = req.cookies[COOKIE];
     if (t) await q('DELETE FROM sessions WHERE token_hash=$1', [sha(t)]);
-    reply.clearCookie(COOKIE, { path: '/' });
+    reply.clearCookie(COOKIE, { path: '/', secure: config.secureCookie });
     return { ok: true };
   });
   app.get('/api/status', async () => ({ live: await isLive(), notice: config.notice }));

@@ -89,5 +89,19 @@ await test('同一 IP 登录过于频繁会被拒绝,不影响其他 IP', async 
   let r: any; for (let i = 0; i < 205; i++) r = await call('GET', '/captcha', '', undefined, '10.9.9.9');
   assert.equal(r.code, 'TOO_MANY'); assert.equal((await call('GET', '/captcha', '', undefined, '10.9.9.8')).status, 200);
 });
+await test('附件:无关岗位不能下载,能下载的留下记录', async () => {
+  const as = async (role: any) => { await createUser({ username: `doc_${role}`, role, displayName: role, password: PW, pin: PIN }); return (await login(`doc_${role}`, PW, 'admin')).cookie; };
+  const [comp, tre] = [await as('compliance'), await as('treasurer')], get = (h: string, c: string) => app.inject({ method: 'GET', url: '/api/docs/' + h, headers: { cookie: c } });
+  const by = async (n: string) => (await q('SELECT id FROM users WHERE username=$1', [n]))[0].id;
+  const add = async (h: string, who: string) => q("INSERT INTO documents(hash,name,mime,content,uploaded_by,sealed) VALUES ($1,'f.txt','text/plain',$2,$3,false)", [h, Buffer.from('虚构证件'), await by(who)]);
+  await add('0xaa', 'doc_compliance'); await add('0xbb', 'doc_treasurer');
+  assert.equal((await get('0xaa', tre)).json().code, 'FORBIDDEN'); assert.equal((await get('0xbb', tre)).statusCode, 200); assert.equal((await get('0xaa', comp)).body, '虚构证件');
+  const log = await q("SELECT user_id, detail FROM audit WHERE action='下载附件' ORDER BY id"); assert.deepEqual(log.map((r) => [r.user_id, r.detail.hash]), [[await by('doc_treasurer'), '0xbb'], [await by('doc_compliance'), '0xaa']]);
+});
+await test('其他网站的页面不能代发操作,即使是同一主域名', async () => {
+  const from = async (site?: string, method: 'GET' | 'POST' = 'POST') => (await app.inject({ method, url: '/api/login', payload: method === 'POST' ? {} : undefined, headers: site ? { 'sec-fetch-site': site } : {} })).json().code;
+  for (const s of ['same-site', 'cross-site', 'none']) assert.equal(await from(s), 'CROSS_SITE', s);
+  assert.notEqual(await from('same-origin'), 'CROSS_SITE'); assert.notEqual(await from(), 'CROSS_SITE');
+});
 await app.close(); await closeDb(); fs.rmSync(process.env.DATA_DIR!, { recursive: true, force: true });
 console.log(`\n${pass} 项通过,${failed} 项失败`); process.exit(failed ? 1 : 0);

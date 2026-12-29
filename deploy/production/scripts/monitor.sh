@@ -4,7 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 get() { sed -n "s/^$1=//p" .env | tail -1; }
 HOOK=$(get ALERT_WEBHOOK); BAD=()
-for s in node1 node2 node3 node4 db app proxy; do [[ -n $(docker compose ps -q --status running "$s" 2>/dev/null) ]] || { [[ $s == node4 && -n $(ls -d backups/.tmp.* 2>/dev/null) ]] || BAD+=("$s 没有运行"); }; done
+for s in $(docker compose config --services 2>/dev/null || echo node1 node2 node3 node4 db app); do [[ -n $(docker compose ps -q --status running "$s" 2>/dev/null) ]] || { [[ $s == node4 && -n $(ls -d backups/.tmp.* 2>/dev/null) ]] || BAD+=("$s 没有运行"); }; done
 docker compose exec -T app node -e "fetch('http://127.0.0.1:4600/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1 || BAD+=("后端无响应,或两分钟没有新区块")
 USED=$(df --output=pcent . | tail -1 | tr -dc 0-9); (( USED < 85 )) || BAD+=("磁盘已用 ${USED}%")
 [[ -n $(find backups -name 'sto-*.tar.age' -mmin -1560 2>/dev/null) ]] || BAD+=("26 小时内没有成功的备份")

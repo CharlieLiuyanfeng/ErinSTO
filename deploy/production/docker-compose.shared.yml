@@ -1,0 +1,35 @@
+# 与其他网站共用一台服务器时叠加使用:在 .env 设置 COMPOSE_FILE=docker-compose.yml:docker-compose.shared.yml
+# 不占用 80 和 443,由服务器上现有的网站程序转发到本机端口;限制内存和 CPU;数据放在加密数据盘上。
+x-node-limits: &node-limits
+  mem_limit: 2g
+  memswap_limit: 2g # 与 mem_limit 相同,即不使用交换分区:系统盘未加密,内存内容不能写上去
+  cpus: 1
+
+x-volume: &volume
+  driver: local
+
+services:
+  node1: { <<: *node-limits }
+  node2: { <<: *node-limits }
+  node3: { <<: *node-limits }
+  node4: { <<: *node-limits }
+  db: { mem_limit: 1g, memswap_limit: 1g, cpus: 1 }
+  app:
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 2
+    ports: ["127.0.0.1:${APP_PORT:?}:4600"]
+  tools: { mem_limit: 1g, memswap_limit: 1g, cpus: 2 }
+  enroll:
+    mem_limit: 512m
+    memswap_limit: 512m
+    ports: ["127.0.0.1:${APP_PORT:?}:4600"]
+  # 不启动自带的 Caddy
+  proxy: { profiles: [own-proxy] }
+
+volumes:
+  node1-data: { <<: *volume, driver_opts: { type: none, o: bind, device: "${DATA_DIR:?}/node1" } }
+  node2-data: { <<: *volume, driver_opts: { type: none, o: bind, device: "${DATA_DIR:?}/node2" } }
+  node3-data: { <<: *volume, driver_opts: { type: none, o: bind, device: "${DATA_DIR:?}/node3" } }
+  node4-data: { <<: *volume, driver_opts: { type: none, o: bind, device: "${DATA_DIR:?}/node4" } }
+  db-data: { <<: *volume, driver_opts: { type: none, o: bind, device: "${DATA_DIR:?}/db" } }

@@ -7,7 +7,7 @@ import { dirname, resolve } from "node:path";
 
 const require = createRequire("/sto/devnet/package.json");
 const { SigningKey, Wallet, computeAddress, encodeRlp } = require("ethers");
-const OUT = process.env.OUT ?? "/work", NODES = 4, SUBNET = "172.30.58";
+const OUT = process.env.OUT ?? "/work", NODES = 4, SUBNET = process.env.CHAIN_SUBNET || "172.30.58";
 const chainId = Number(process.env.CHAIN_ID);
 if (!Number.isSafeInteger(chainId) || chainId <= 0 || chainId === 20260) throw new Error("请在 .env 设置正式链的 CHAIN_ID,不能用测试链的 20260");
 for (const d of ["secrets/nodes/node1/key", "secrets/app/roles.json", "secrets/app/master.key", "secrets/db_password", "config/genesis.json", "deployment/production.json"]) if (existsSync(resolve(OUT, d))) throw new Error(`${d} 已存在。覆盖会让现有的链和数据永久无法使用,所以不处理`);
