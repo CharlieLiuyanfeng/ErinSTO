@@ -69,11 +69,15 @@ function Motions({ m, mine }: { m: any; mine?: number[] }) {
 const when = (m: any) => m.phase === 'draft' ? `联署截止 ${time(m.lapsesAt)}` : m.startsAt ? `${time(m.startsAt)} 至 ${time(m.endsAt)}` : '没有召开';
 
 // ---------- 管理后台 ----------
+const keyOf = (m: any): string | number => (m.phase ? m.id : 'p' + m.proposalId); // 待签署的会议还没有编号，用提案号
 export function AdminMeeting({ me }: { me: any }) {
-  const d = useData('/admin/meetings'), [open, setOpen] = useState(0), [temp, setTemp] = useState<any>(null);
+  const d = useData('/admin/meetings'), [open, setOpen] = useState<string | number>(0), [temp, setTemp] = useState<any>(null);
   if (!d.data) return <Loading d={d} />; if (!d.data.deployed) return <Old />;
-  const { rules, directors, newDirectors, holders, waiting, list, market: k, articlesHash, custody } = d.data, dir = me.role === 'director', cur = list.find((x: any) => x.id === open), roll = ['director', 'compliance', 'auditor'].includes(me.role);
+  const { rules, directors, newDirectors, holders, waiting, list, market: k, articlesHash, custody } = d.data, dir = me.role === 'director', cur = [...waiting, ...list].find((x: any) => keyOf(x) === open), roll = ['director', 'compliance', 'auditor'].includes(me.role);
   const x: EditCtx = { matters: Object.keys(MATTER).filter((m) => m !== 'split' && m !== 'system'), directors, holders, custody, docs: '/admin/documents' }, fields = startMeeting(x, rules.minVoting);
+  const detail = (m: any) => <div className="acts">
+    {dir && m.byBoard && m.phase === 'notice' && <Act kind="ghost" label="提议取消" title={`取消「${m.title}」`} url={`/admin/meetings/${m.id}/cancel`} note="须董事签满，而且在开始投票之前执行才有效。" done="已提交，请到「治理提案」签署" />}
+    <button className="b sm ghost" aria-expanded={open === keyOf(m)} onClick={() => setOpen(open === keyOf(m) ? 0 : keyOf(m))}>{open === keyOf(m) ? '收起明细' : '明细'}</button></div>;
   return <><h1>股东会</h1><p className="lead">增资、减资、回购、更换董事和修改章程须先由股东会通过。没有通过的决议，合约拒绝执行，董事签满也不行。分红仍由董事直接批准。</p>
     <Figs items={[['通知期', span(rules.minNotice), '从董事签满之后起算'], ['表决权', int(k.supply) + ' 票', '一枚一票，冻结的股权照样计票'], ['现任董事', `${directors.length} 人`, directors.map((o: any) => o.name).join('、')], ['现行章程', articlesHash ? <a className="link" title={articlesHash} href={'/api/docs/' + articlesHash} download>下载</a> : '未经线上修改']]} />
     {dir && <div className="acts"><Act small={false} label="召集股东会" title="召集股东会" url="/admin/meetings" submit="提交董事签署" done="已提交，请到「治理提案」签署" note={`董事签满后，通知立即发给全体股东，至少 ${span(rules.minNotice)}后开始投票。通知发出后不能修改议案。`}
@@ -81,12 +85,9 @@ export function AdminMeeting({ me }: { me: any }) {
       body={(v) => ({ title: v.title, startsAt: v.at ? toTs(v.at) : 0, duration: toSeconds(v), motions: v.motions.map(send) })} /></div>}
     {newDirectors.map((u: any) => <div className="note" key={u.id}><span>{u.name} 已当选董事，用户名 {u.username}，还没有登录过。</span>{me.role === 'compliance' && <Act label="生成一次性密码" title={`为 ${u.name} 生成一次性密码`} url={`/admin/directors/${u.id}/password`} note="密码只显示一次，7 天内有效。请核实身份后当面交给本人，登录后须先设置新密码和双重验证。" done={(r) => { if (r.password) setTemp({ ...r, name: u.name }); return r.password ? '一次性密码已生成，请立即记下' : '一次性密码已显示过，请重新生成'; }} />}</div>)}
     {temp && <div className="panel codes"><h3>一次性密码只显示这一次</h3><Facts items={[['交给', temp.name], ['用户名', temp.username], ['一次性密码', <b className="mono">{temp.password}</b>]]} /><div className="acts"><button className="b sm ghost" onClick={() => setTemp(null)}>已记下，关闭</button></div></div>}
-    {waiting.length > 0 && <><h2>等待董事签署</h2>{waiting.map((m: any) => <section className="panel meeting" key={m.ref}><div className="top"><h3>{m.title}</h3><Tag c="y">提案 #{m.proposalId} 签署中</Tag></div><Motions m={m} /><div className="acts"><File_ h={m.noticeHash} label="下载会议通知" /></div></section>)}</>}
-    <h2>历次会议</h2><Table empty="还没有召开过线上股东会" head={['会议', '召集人', '投票时间', '#已投票', '状态', '']} rows={list.map((m: any) => [m.title, m.byBoard ? '董事会' : `股东 ${m.proposerNo}`, when(m), m.total ? pct(m.votedWeight, m.total) : m.phase === 'draft' ? `联署 ${int(m.supported)} / ${int(m.needed)}` : '未开始', <Tag c={PHASE[m.phase][1]}>{PHASE[m.phase][0]}</Tag>, <div className="acts">
-      {dir && m.byBoard && m.phase === 'notice' && <Act kind="ghost" label="提议取消" title={`取消「${m.title}」`} url={`/admin/meetings/${m.id}/cancel`} note="须董事签满，而且在开始投票之前执行才有效。" done="已提交，请到「治理提案」签署" />}
-      <button className="b sm ghost" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? 0 : m.id)}>{open === m.id ? '收起明细' : '明细'}</button></div>])} />
-    {cur && <section className="panel meeting"><div className="top"><h2>{cur.title}</h2><Tag c={PHASE[cur.phase][1]}>{PHASE[cur.phase][0]}</Tag></div>{['notice', 'voting', 'ended'].includes(cur.phase) && <p className="mute">计票之前不显示各项票数，也不显示谁投了什么。</p>}
-      <Motions m={cur} /><div className="acts">{cur.noticeHash && <File_ h={cur.noticeHash} label="下载会议通知" />}{roll && cur.minutesHash && <File_ h={cur.minutesHash} label="下载会议记录" />}</div>{roll && <Roll m={cur} />}</section>}</>;
+    <h2>会议列表</h2><Table empty="还没有召开过线上股东会" head={['会议', '召集人', '投票时间', '#已投票', '状态', '']} rows={[...waiting.map((m: any) => [m.title, '董事会', '签满后确定', '未开始', <Tag c="y">待董事签署</Tag>, detail(m)]), ...list.map((m: any) => [m.title, m.byBoard ? '董事会' : `股东 ${m.proposerNo}`, when(m), m.total ? pct(m.votedWeight, m.total) : m.phase === 'draft' ? `联署 ${int(m.supported)} / ${int(m.needed)}` : '未开始', <Tag c={PHASE[m.phase][1]}>{PHASE[m.phase][0]}</Tag>, detail(m)])]} />
+    {cur && <section className="panel meeting"><div className="top"><h2>{cur.title}</h2>{cur.phase ? <Tag c={PHASE[cur.phase][1]}>{PHASE[cur.phase][0]}</Tag> : <Tag c="y">待董事签署</Tag>}</div>{['notice', 'voting', 'ended'].includes(cur.phase) && <p className="mute">计票之前不显示各项票数，也不显示谁投了什么。</p>}{!cur.phase && <p className="mute">须董事在「治理提案」签署提案 #{cur.proposalId}，签满后通知发给全体股东。</p>}
+      <Motions m={cur} /><div className="acts">{cur.noticeHash && <File_ h={cur.noticeHash} label="下载会议通知" />}{roll && cur.minutesHash && <File_ h={cur.minutesHash} label="下载会议记录" />}</div>{roll && cur.phase && <Roll m={cur} />}</section>}</>;
 }
 function Roll({ m }: { m: any }) {
   const d = useData<any[]>(`/admin/meetings/${m.id}/roll`); if (!d.data) return <Loading d={d} />;

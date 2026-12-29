@@ -69,7 +69,7 @@ dialog::backdrop{background:rgba(16,20,24,.5)}dialog form{padding:24px}dialog h2
 .offers input,.offers select{min-width:0;min-height:40px;padding:6px 10px;border:1px solid var(--edge);border-radius:4px;background:#fff}
 .fill{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.fill input{flex:1 1 140px}
 .motions{margin:14px 0}.motion{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}.motion h3{display:flex;justify-content:space-between;font-size:16px}
-.meeting{margin-bottom:18px}.meeting .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}.meeting .top h2,.meeting .top h3{margin:0}.meeting>.acts{margin-top:14px;align-items:center}.meeting>h3{margin:24px 0 8px}.meeting .scroll{background:#fff;padding:0 12px}.acts+.note{margin-top:16px}a.b{display:inline-flex;align-items:center}
+.meeting{margin-bottom:18px}.scroll+.meeting{margin-top:18px}.meeting .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}.meeting .top h2,.meeting .top h3{margin:0}.meeting>.acts{margin-top:14px;align-items:center}.meeting>h3{margin:24px 0 8px}.meeting .scroll{background:#fff;padding:0 12px}.acts+.note{margin-top:16px}a.b{display:inline-flex;align-items:center}
 .agenda{margin:16px 0 0;padding-left:22px}.agenda li{padding:12px 0;border-top:1px solid var(--line)}.agenda .top{margin-bottom:4px}.agenda h3{font-size:16px}.agenda p{margin:4px 0;overflow-wrap:anywhere}.agenda .pre{white-space:pre-wrap}.agenda .term{font-weight:600}.agenda .acts{margin-top:8px}
 .offer{display:grid;grid-template-columns:minmax(0,1fr) 110px auto;gap:8px;align-items:center;margin-bottom:8px}
 .steps{list-style:none;margin:0;padding:0;counter-reset:s}
