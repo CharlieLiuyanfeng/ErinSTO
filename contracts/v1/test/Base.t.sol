@@ -11,9 +11,11 @@ import {DividendDistributor} from "../src/DividendDistributor.sol";
 import {IdentityRegistry} from "../src/IdentityRegistry.sol";
 import {IIdentityRegistry} from "../src/interfaces/IIdentityRegistry.sol";
 import {INavOracle} from "../src/interfaces/INavOracle.sol";
+import {IShareholderMeeting} from "../src/interfaces/IShareholderMeeting.sol";
 import {IShareToken} from "../src/interfaces/IShareToken.sol";
 import {NavOracle} from "../src/NavOracle.sol";
 import {ShareExchange} from "../src/ShareExchange.sol";
+import {ShareholderMeeting} from "../src/ShareholderMeeting.sol";
 import {ShareToken} from "../src/ShareToken.sol";
 
 /// @dev 使用正式的部署与授权库,测试里的权限就是交付的权限。
@@ -37,6 +39,7 @@ abstract contract Base is Test {
     DividendDistributor internal distributor;
     CaseController internal cases;
     CorporateActions internal corporate;
+    ShareholderMeeting internal meeting;
 
     uint256 internal auditorKey;
     address internal outsider = makeAddr("outsider");
@@ -67,13 +70,17 @@ abstract contract Base is Test {
             rofrNotice: 7 days,
             caseDelay: 0,
             caseTtl: 30 days,
-            adminDelay: 48 hours
+            adminDelay: 48 hours,
+            // 正式环境为 15 天和 24 小时,见 ShareholderMeeting.t.sol。其他用例只需要一份决议,缩短以免影响净值和挂单的时间
+            meetingNotice: 60,
+            meetingVoting: 60
         });
-        d = StoDeployment.deployAll(c, address(this));
+        d = StoDeployment.deployAll(c, address(this), p.governance);
         StoDeployment.configure(d, p, c);
         StoDeployment.handOver(d, p.governance, c.adminDelay, address(this));
         (registry, token, oracle, voucher) = (d.registry, d.token, d.oracle, d.voucher);
         (exchange, distributor, cases, corporate) = (d.exchange, d.distributor, d.cases, d.corporate);
+        meeting = d.meeting;
     }
 
     // ---- 股东。第 i 名股东的主钱包 w(i)、编号 id(i),第二个钱包 w2(i)
@@ -164,6 +171,57 @@ abstract contract Base is Test {
     function _subscription(uint256 i, uint256 amount, uint256 price, bytes32 why) internal view returns (bytes memory) {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(100_000 + i, corporate.subscriptionDigest(w(i), amount, price, why));
         return abi.encodePacked(r, s, v);
+    }
+
+    // ---- 股东会
+
+    function _meetingInput(IShareholderMeeting.Matter matter, bytes memory params)
+        internal
+        view
+        returns (IShareholderMeeting.MeetingInput memory input)
+    {
+        input.noticeHash = WHY;
+        input.duration = meeting.minVoting();
+        input.motions = new IShareholderMeeting.MotionInput[](1);
+        input.motions[0] = IShareholderMeeting.MotionInput(matter, false, WHY, params);
+    }
+
+    function _convene(IShareholderMeeting.Matter matter, bytes memory params) internal returns (uint256 meetingId) {
+        IShareholderMeeting.MeetingInput memory input = _meetingInput(matter, params);
+        vm.prank(p.governance);
+        meetingId = meeting.convene(input);
+    }
+
+    /// @dev 对全部议案投同一种票
+    function _vote(uint256 meetingId, bytes32 investorId, IShareholderMeeting.Choice choice) internal {
+        IShareholderMeeting.Choice[] memory v =
+            new IShareholderMeeting.Choice[](meeting.getMeeting(meetingId).motionCount);
+        for (uint256 i; i < v.length; ++i) {
+            v[i] = choice;
+        }
+        address wallet = registry.walletsOf(investorId)[0];
+        vm.prank(wallet);
+        meeting.castVotes(meetingId, investorId, v);
+    }
+
+    /// @dev 董事会召集一次只有一个议案的会议,全体股东同意
+    function _pass(IShareholderMeeting.Matter matter, bytes memory params) internal returns (bytes32) {
+        uint256 meetingId = _convene(matter, params);
+        vm.warp(meeting.getMeeting(meetingId).startsAt);
+        bytes32[] memory all = token.holders();
+        for (uint256 i; i < all.length; ++i) {
+            _vote(meetingId, all[i], IShareholderMeeting.Choice.For);
+        }
+        meeting.finalize(meetingId);
+        return meeting.resolutionIdOf(meetingId, 0);
+    }
+
+    function _passIncrease(bytes32[] memory ids, uint256[] memory amounts, uint256 price) internal returns (bytes32) {
+        return _pass(IShareholderMeeting.Matter.CapitalIncrease, abi.encode(price, ids, amounts));
+    }
+
+    function _passBuyback(uint256 i, uint256 amount, uint256 price) internal returns (bytes32) {
+        return _pass(IShareholderMeeting.Matter.Buyback, abi.encode(id(i), amount, price));
     }
 
     // ---- NAV

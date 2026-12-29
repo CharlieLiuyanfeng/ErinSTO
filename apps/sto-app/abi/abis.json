@@ -1581,38 +1581,38 @@
    "stateMutability": "nonpayable"
   },
   {
+   "type": "function",
+   "name": "proposeShortenKyc",
    "inputs": [
     {
-     "internalType": "bytes32",
      "name": "investorId",
-     "type": "bytes32"
+     "type": "bytes32",
+     "internalType": "bytes32"
     },
     {
-     "internalType": "uint64",
      "name": "kycExpiry",
-     "type": "uint64"
+     "type": "uint64",
+     "internalType": "uint64"
     },
     {
-     "internalType": "bytes32",
      "name": "kycHash",
-     "type": "bytes32"
+     "type": "bytes32",
+     "internalType": "bytes32"
     },
     {
-     "internalType": "bytes32",
      "name": "evidenceHash",
-     "type": "bytes32"
+     "type": "bytes32",
+     "internalType": "bytes32"
     }
    ],
-   "name": "proposeShortenKyc",
    "outputs": [
     {
-     "internalType": "bytes32",
      "name": "",
-     "type": "bytes32"
+     "type": "bytes32",
+     "internalType": "bytes32"
     }
    ],
-   "stateMutability": "nonpayable",
-   "type": "function"
+   "stateMutability": "nonpayable"
   },
   {
    "type": "function",
@@ -3206,14 +3206,14 @@
      "name": "exchange_",
      "type": "address",
      "internalType": "contract IShareExchange"
+    },
+    {
+     "name": "meeting_",
+     "type": "address",
+     "internalType": "contract IShareholderMeeting"
     }
    ],
    "stateMutability": "nonpayable"
-  },
-  {
-   "inputs": [],
-   "name": "LengthMismatch",
-   "type": "error"
   },
   {
    "type": "function",
@@ -3261,7 +3261,7 @@
      "internalType": "uint256"
     },
     {
-     "name": "resolutionHash",
+     "name": "resolutionId",
      "type": "bytes32",
      "internalType": "bytes32"
     },
@@ -3294,7 +3294,7 @@
      "internalType": "uint256"
     },
     {
-     "name": "resolutionHash",
+     "name": "resolutionId",
      "type": "bytes32",
      "internalType": "bytes32"
     }
@@ -3378,37 +3378,50 @@
    "stateMutability": "view"
   },
   {
+   "type": "function",
+   "name": "issueForCash",
    "inputs": [
     {
-     "internalType": "address[]",
      "name": "wallets",
-     "type": "address[]"
+     "type": "address[]",
+     "internalType": "address[]"
     },
     {
-     "internalType": "uint256[]",
      "name": "amounts",
-     "type": "uint256[]"
+     "type": "uint256[]",
+     "internalType": "uint256[]"
     },
     {
-     "internalType": "uint256",
      "name": "price",
-     "type": "uint256"
+     "type": "uint256",
+     "internalType": "uint256"
     },
     {
-     "internalType": "bytes32",
-     "name": "resolutionHash",
-     "type": "bytes32"
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
     },
     {
-     "internalType": "bytes[]",
      "name": "subscriberConsents",
-     "type": "bytes[]"
+     "type": "bytes[]",
+     "internalType": "bytes[]"
     }
    ],
-   "name": "issueForCash",
    "outputs": [],
-   "stateMutability": "nonpayable",
-   "type": "function"
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "meeting",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "contract IShareholderMeeting"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "function",
@@ -3443,7 +3456,7 @@
      "internalType": "uint256"
     },
     {
-     "name": "resolutionHash",
+     "name": "resolutionId",
      "type": "bytes32",
      "internalType": "bytes32"
     }
@@ -3513,13 +3526,47 @@
      "internalType": "uint256"
     },
     {
-     "name": "resolutionHash",
+     "name": "resolutionId",
      "type": "bytes32",
      "internalType": "bytes32"
     }
    ],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "subscriptionDigest",
+   "inputs": [
+    {
+     "name": "wallet",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "amount",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "price",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "event",
@@ -3539,7 +3586,7 @@
    "name": "CapitalIncreased",
    "inputs": [
     {
-     "name": "resolutionHash",
+     "name": "resolutionId",
      "type": "bytes32",
      "indexed": true,
      "internalType": "bytes32"
@@ -3564,7 +3611,7 @@
    "name": "CapitalReduced",
    "inputs": [
     {
-     "name": "resolutionHash",
+     "name": "resolutionId",
      "type": "bytes32",
      "indexed": true,
      "internalType": "bytes32"
@@ -3595,7 +3642,7 @@
    "name": "SharesBoughtBack",
    "inputs": [
     {
-     "name": "resolutionHash",
+     "name": "resolutionId",
      "type": "bytes32",
      "indexed": true,
      "internalType": "bytes32"
@@ -3626,7 +3673,7 @@
    "name": "StockSplit",
    "inputs": [
     {
-     "name": "resolutionHash",
+     "name": "resolutionId",
      "type": "bytes32",
      "indexed": true,
      "internalType": "bytes32"
@@ -3706,6 +3753,11 @@
   },
   {
    "type": "error",
+   "name": "LengthMismatch",
+   "inputs": []
+  },
+  {
+   "type": "error",
    "name": "NotProportional",
    "inputs": [
     {
@@ -3762,40 +3814,6 @@
    "type": "error",
    "name": "ZeroValue",
    "inputs": []
-  },
-  {
-   "inputs": [
-    {
-     "internalType": "address",
-     "name": "wallet",
-     "type": "address"
-    },
-    {
-     "internalType": "uint256",
-     "name": "amount",
-     "type": "uint256"
-    },
-    {
-     "internalType": "uint256",
-     "name": "price",
-     "type": "uint256"
-    },
-    {
-     "internalType": "bytes32",
-     "name": "resolutionHash",
-     "type": "bytes32"
-    }
-   ],
-   "name": "subscriptionDigest",
-   "outputs": [
-    {
-     "internalType": "bytes32",
-     "name": "",
-     "type": "bytes32"
-    }
-   ],
-   "stateMutability": "view",
-   "type": "function"
   }
  ],
  "DividendDistributor": [
@@ -4608,32 +4626,204 @@
    "inputs": []
   }
  ],
+ "GovernanceGuard": [
+  {
+   "type": "constructor",
+   "inputs": [
+    {
+     "name": "safe_",
+     "type": "address",
+     "internalType": "contract IGovernanceSafe"
+    },
+    {
+     "name": "manager_",
+     "type": "address",
+     "internalType": "contract IAccessManager"
+    },
+    {
+     "name": "meeting_",
+     "type": "address",
+     "internalType": "contract IShareholderMeeting"
+    }
+   ],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "checkAfterExecution",
+   "inputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "",
+     "type": "bool",
+     "internalType": "bool"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "checkTransaction",
+   "inputs": [
+    {
+     "name": "to",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "data",
+     "type": "bytes",
+     "internalType": "bytes"
+    },
+    {
+     "name": "operation",
+     "type": "uint8",
+     "internalType": "uint8"
+    },
+    {
+     "name": "safeTxGas",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "gasPrice",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "address payable"
+    },
+    {
+     "name": "",
+     "type": "bytes",
+     "internalType": "bytes"
+    },
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "address"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "manager",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "contract IAccessManager"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "meeting",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "contract IShareholderMeeting"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "safe",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "contract IGovernanceSafe"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "supportsInterface",
+   "inputs": [
+    {
+     "name": "interfaceId",
+     "type": "bytes4",
+     "internalType": "bytes4"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bool",
+     "internalType": "bool"
+    }
+   ],
+   "stateMutability": "pure"
+  },
+  {
+   "type": "error",
+   "name": "DelegateCallBlocked",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "GasRefundNotAllowed",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "ManagerCallBlocked",
+   "inputs": [
+    {
+     "name": "selector",
+     "type": "bytes4",
+     "internalType": "bytes4"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "OnlySafe",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "ZeroValue",
+   "inputs": []
+  }
+ ],
  "IdentityRegistry": [
   {
    "type": "constructor",
    "inputs": [],
    "stateMutability": "nonpayable"
-  },
-  {
-   "inputs": [
-    {
-     "internalType": "bytes32",
-     "name": "investorId",
-     "type": "bytes32"
-    },
-    {
-     "internalType": "uint64",
-     "name": "current",
-     "type": "uint64"
-    },
-    {
-     "internalType": "uint64",
-     "name": "requested",
-     "type": "uint64"
-    }
-   ],
-   "name": "KycExpiryShortened",
-   "type": "error"
   },
   {
    "type": "function",
@@ -4966,51 +5156,51 @@
    "stateMutability": "nonpayable"
   },
   {
+   "type": "function",
+   "name": "shortenKyc",
    "inputs": [
     {
-     "internalType": "bytes32",
      "name": "investorId",
-     "type": "bytes32"
+     "type": "bytes32",
+     "internalType": "bytes32"
     },
     {
-     "internalType": "uint64",
      "name": "kycExpiry",
-     "type": "uint64"
+     "type": "uint64",
+     "internalType": "uint64"
     },
     {
-     "internalType": "bytes32",
      "name": "kycHash",
-     "type": "bytes32"
+     "type": "bytes32",
+     "internalType": "bytes32"
     }
    ],
-   "name": "shortenKyc",
    "outputs": [],
-   "stateMutability": "nonpayable",
-   "type": "function"
+   "stateMutability": "nonpayable"
   },
   {
+   "type": "function",
+   "name": "shortensKyc",
    "inputs": [
     {
-     "internalType": "bytes32",
      "name": "investorId",
-     "type": "bytes32"
+     "type": "bytes32",
+     "internalType": "bytes32"
     },
     {
-     "internalType": "uint64",
      "name": "kycExpiry",
-     "type": "uint64"
+     "type": "uint64",
+     "internalType": "uint64"
     }
    ],
-   "name": "shortensKyc",
    "outputs": [
     {
-     "internalType": "bool",
      "name": "",
-     "type": "bool"
+     "type": "bool",
+     "internalType": "bool"
     }
    ],
-   "stateMutability": "view",
-   "type": "function"
+   "stateMutability": "view"
   },
   {
    "type": "function",
@@ -5377,6 +5567,27 @@
   },
   {
    "type": "error",
+   "name": "KycExpiryShortened",
+   "inputs": [
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "current",
+     "type": "uint64",
+     "internalType": "uint64"
+    },
+    {
+     "name": "requested",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ]
+  },
+  {
+   "type": "error",
    "name": "NotInitializing",
    "inputs": []
   },
@@ -5490,6 +5701,19 @@
   },
   {
    "type": "function",
+   "name": "CHANGE_DELAY",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
    "name": "MAX_BAND_BPS",
    "inputs": [],
    "outputs": [
@@ -5562,6 +5786,19 @@
     }
    ],
    "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "cancelScheduled",
+   "inputs": [
+    {
+     "name": "change",
+     "type": "uint8",
+     "internalType": "enum INavOracle.ScheduledChange"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
   },
   {
    "type": "function",
@@ -5878,6 +6115,65 @@
    ],
    "outputs": [],
    "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "scheduledAuditor",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "newAuditor",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "effectiveAt",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "scheduledBand",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "newBps",
+     "type": "uint16",
+     "internalType": "uint16"
+    },
+    {
+     "name": "effectiveAt",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "scheduledTiming",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "noticePeriod",
+     "type": "uint64",
+     "internalType": "uint64"
+    },
+    {
+     "name": "validityPeriod",
+     "type": "uint64",
+     "internalType": "uint64"
+    },
+    {
+     "name": "effectiveAt",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
   },
   {
    "type": "function",
@@ -6535,91 +6831,6 @@
    "type": "error",
    "name": "ZeroValue",
    "inputs": []
-  },
-  {
-   "type": "function",
-   "name": "CHANGE_DELAY",
-   "inputs": [],
-   "outputs": [
-    {
-     "name": "",
-     "type": "uint64",
-     "internalType": "uint64"
-    }
-   ],
-   "stateMutability": "view"
-  },
-  {
-   "type": "function",
-   "name": "cancelScheduled",
-   "inputs": [
-    {
-     "name": "change",
-     "type": "uint8",
-     "internalType": "enum INavOracle.ScheduledChange"
-    }
-   ],
-   "outputs": [],
-   "stateMutability": "nonpayable"
-  },
-  {
-   "type": "function",
-   "name": "scheduledAuditor",
-   "inputs": [],
-   "outputs": [
-    {
-     "name": "newAuditor",
-     "type": "address",
-     "internalType": "address"
-    },
-    {
-     "name": "effectiveAt",
-     "type": "uint64",
-     "internalType": "uint64"
-    }
-   ],
-   "stateMutability": "view"
-  },
-  {
-   "type": "function",
-   "name": "scheduledBand",
-   "inputs": [],
-   "outputs": [
-    {
-     "name": "newBps",
-     "type": "uint16",
-     "internalType": "uint16"
-    },
-    {
-     "name": "effectiveAt",
-     "type": "uint64",
-     "internalType": "uint64"
-    }
-   ],
-   "stateMutability": "view"
-  },
-  {
-   "type": "function",
-   "name": "scheduledTiming",
-   "inputs": [],
-   "outputs": [
-    {
-     "name": "noticePeriod",
-     "type": "uint64",
-     "internalType": "uint64"
-    },
-    {
-     "name": "validityPeriod",
-     "type": "uint64",
-     "internalType": "uint64"
-    },
-    {
-     "name": "effectiveAt",
-     "type": "uint64",
-     "internalType": "uint64"
-    }
-   ],
-   "stateMutability": "view"
   }
  ],
  "ShareExchange": [
@@ -9808,6 +10019,1718 @@
      "name": "newWallet",
      "type": "address",
      "internalType": "address"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "ZeroValue",
+   "inputs": []
+  }
+ ],
+ "ShareholderMeeting": [
+  {
+   "type": "constructor",
+   "inputs": [
+    {
+     "name": "authority_",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "registry_",
+     "type": "address",
+     "internalType": "contract IIdentityRegistry"
+    },
+    {
+     "name": "shareToken_",
+     "type": "address",
+     "internalType": "contract IShareToken"
+    },
+    {
+     "name": "safe_",
+     "type": "address",
+     "internalType": "contract IGovernanceSafe"
+    },
+    {
+     "name": "minNotice_",
+     "type": "uint64",
+     "internalType": "uint64"
+    },
+    {
+     "name": "minVoting_",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "CONVENE_BPS",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "DRAFT_TTL",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "MAX_ALLOTMENTS",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "MAX_LEAD",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "MAX_MOTIONS",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "MAX_VOTING",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "MIN_DIRECTORS",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "RESOLUTION_TTL",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "appointProxy",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "agent",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "articlesHash",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "authority",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "address"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "cancelMeeting",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "castVotes",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "principal",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "choices",
+     "type": "uint8[]",
+     "internalType": "enum IShareholderMeeting.Choice[]"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "consumeBuyback",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "shares",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "price",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "consumeIncrease",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "investorIds",
+     "type": "bytes32[]",
+     "internalType": "bytes32[]"
+    },
+    {
+     "name": "amounts",
+     "type": "uint256[]",
+     "internalType": "uint256[]"
+    },
+    {
+     "name": "price",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "consumeReduction",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "shares",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "paidPerShare",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "consumeSplit",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "factor",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "consumeSystem",
+   "inputs": [
+    {
+     "name": "payloadHash",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "convene",
+   "inputs": [
+    {
+     "name": "input",
+     "type": "tuple",
+     "internalType": "struct IShareholderMeeting.MeetingInput",
+     "components": [
+      {
+       "name": "noticeHash",
+       "type": "bytes32",
+       "internalType": "bytes32"
+      },
+      {
+       "name": "startsAt",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "duration",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "motions",
+       "type": "tuple[]",
+       "internalType": "struct IShareholderMeeting.MotionInput[]",
+       "components": [
+        {
+         "name": "matter",
+         "type": "uint8",
+         "internalType": "enum IShareholderMeeting.Matter"
+        },
+        {
+         "name": "special",
+         "type": "bool",
+         "internalType": "bool"
+        },
+        {
+         "name": "contentHash",
+         "type": "bytes32",
+         "internalType": "bytes32"
+        },
+        {
+         "name": "params",
+         "type": "bytes",
+         "internalType": "bytes"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "executeDirectorChange",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "finalize",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "getMeeting",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "tuple",
+     "internalType": "struct IShareholderMeeting.Meeting",
+     "components": [
+      {
+       "name": "byBoard",
+       "type": "bool",
+       "internalType": "bool"
+      },
+      {
+       "name": "cancelled",
+       "type": "bool",
+       "internalType": "bool"
+      },
+      {
+       "name": "finalized",
+       "type": "bool",
+       "internalType": "bool"
+      },
+      {
+       "name": "createdAt",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "startsAt",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "endsAt",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "duration",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "splitEpoch",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "motionCount",
+       "type": "uint8",
+       "internalType": "uint8"
+      },
+      {
+       "name": "proposer",
+       "type": "bytes32",
+       "internalType": "bytes32"
+      },
+      {
+       "name": "noticeHash",
+       "type": "bytes32",
+       "internalType": "bytes32"
+      },
+      {
+       "name": "supported",
+       "type": "uint256",
+       "internalType": "uint256"
+      },
+      {
+       "name": "votedWeight",
+       "type": "uint256",
+       "internalType": "uint256"
+      }
+     ]
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "getMotion",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "index",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "tuple",
+     "internalType": "struct IShareholderMeeting.Motion",
+     "components": [
+      {
+       "name": "matter",
+       "type": "uint8",
+       "internalType": "enum IShareholderMeeting.Matter"
+      },
+      {
+       "name": "special",
+       "type": "bool",
+       "internalType": "bool"
+      },
+      {
+       "name": "passed",
+       "type": "bool",
+       "internalType": "bool"
+      },
+      {
+       "name": "executed",
+       "type": "bool",
+       "internalType": "bool"
+      },
+      {
+       "name": "decidedAt",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "contentHash",
+       "type": "bytes32",
+       "internalType": "bytes32"
+      },
+      {
+       "name": "forVotes",
+       "type": "uint256",
+       "internalType": "uint256"
+      },
+      {
+       "name": "againstVotes",
+       "type": "uint256",
+       "internalType": "uint256"
+      },
+      {
+       "name": "abstainVotes",
+       "type": "uint256",
+       "internalType": "uint256"
+      },
+      {
+       "name": "params",
+       "type": "bytes",
+       "internalType": "bytes"
+      }
+     ]
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "hasSupported",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bool",
+     "internalType": "bool"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "isConsumingScheduledOp",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes4",
+     "internalType": "bytes4"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "meetingCount",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "minNotice",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "minVoting",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "minutesSignedBy",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "minutesHash",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "phaseOf",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint8",
+     "internalType": "enum IShareholderMeeting.Phase"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "propose",
+   "inputs": [
+    {
+     "name": "input",
+     "type": "tuple",
+     "internalType": "struct IShareholderMeeting.MeetingInput",
+     "components": [
+      {
+       "name": "noticeHash",
+       "type": "bytes32",
+       "internalType": "bytes32"
+      },
+      {
+       "name": "startsAt",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "duration",
+       "type": "uint64",
+       "internalType": "uint64"
+      },
+      {
+       "name": "motions",
+       "type": "tuple[]",
+       "internalType": "struct IShareholderMeeting.MotionInput[]",
+       "components": [
+        {
+         "name": "matter",
+         "type": "uint8",
+         "internalType": "enum IShareholderMeeting.Matter"
+        },
+        {
+         "name": "special",
+         "type": "bool",
+         "internalType": "bool"
+        },
+        {
+         "name": "contentHash",
+         "type": "bytes32",
+         "internalType": "bytes32"
+        },
+        {
+         "name": "params",
+         "type": "bytes",
+         "internalType": "bytes"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "proxyOf",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "principal",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "agent",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "registry",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "contract IIdentityRegistry"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "resolutionIdOf",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "index",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "resolutionState",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint8",
+     "internalType": "enum IShareholderMeeting.ResolutionState"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "safe",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "contract IGovernanceSafe"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "setAuthority",
+   "inputs": [
+    {
+     "name": "newAuthority",
+     "type": "address",
+     "internalType": "address"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "setRules",
+   "inputs": [
+    {
+     "name": "minNotice_",
+     "type": "uint64",
+     "internalType": "uint64"
+    },
+    {
+     "name": "minVoting_",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "shareToken",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "address",
+     "internalType": "contract IShareToken"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "signMinutes",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "minutesHash",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "splitEpoch",
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint64",
+     "internalType": "uint64"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "support",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "function",
+   "name": "votesOf",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint8[]",
+     "internalType": "enum IShareholderMeeting.Choice[]"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "weightOf",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "stateMutability": "view"
+  },
+  {
+   "type": "function",
+   "name": "withdrawProposal",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ],
+   "outputs": [],
+   "stateMutability": "nonpayable"
+  },
+  {
+   "type": "event",
+   "name": "ArticlesAmended",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "articlesHash",
+     "type": "bytes32",
+     "indexed": false,
+     "internalType": "bytes32"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "AuthorityUpdated",
+   "inputs": [
+    {
+     "name": "authority",
+     "type": "address",
+     "indexed": false,
+     "internalType": "address"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "DirectorsChanged",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "removed",
+     "type": "address",
+     "indexed": true,
+     "internalType": "address"
+    },
+    {
+     "name": "added",
+     "type": "address",
+     "indexed": true,
+     "internalType": "address"
+    },
+    {
+     "name": "threshold",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "MeetingCancelled",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "MeetingConvened",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "byBoard",
+     "type": "bool",
+     "indexed": false,
+     "internalType": "bool"
+    },
+    {
+     "name": "startsAt",
+     "type": "uint64",
+     "indexed": false,
+     "internalType": "uint64"
+    },
+    {
+     "name": "endsAt",
+     "type": "uint64",
+     "indexed": false,
+     "internalType": "uint64"
+    },
+    {
+     "name": "noticeHash",
+     "type": "bytes32",
+     "indexed": false,
+     "internalType": "bytes32"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "MeetingFinalized",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "votedWeight",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "totalWeight",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "MeetingProposed",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "proposer",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "noticeHash",
+     "type": "bytes32",
+     "indexed": false,
+     "internalType": "bytes32"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "MeetingSupported",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "shares",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "supported",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "MinutesSigned",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "minutesHash",
+     "type": "bytes32",
+     "indexed": false,
+     "internalType": "bytes32"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "MotionAdded",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "index",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "matter",
+     "type": "uint8",
+     "indexed": false,
+     "internalType": "enum IShareholderMeeting.Matter"
+    },
+    {
+     "name": "special",
+     "type": "bool",
+     "indexed": false,
+     "internalType": "bool"
+    },
+    {
+     "name": "contentHash",
+     "type": "bytes32",
+     "indexed": false,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "params",
+     "type": "bytes",
+     "indexed": false,
+     "internalType": "bytes"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "ProxyAppointed",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "principal",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "agent",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "ResolutionDecided",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "passed",
+     "type": "bool",
+     "indexed": false,
+     "internalType": "bool"
+    },
+    {
+     "name": "forVotes",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "againstVotes",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "abstainVotes",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "ResolutionExecuted",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "RulesChanged",
+   "inputs": [
+    {
+     "name": "minNotice",
+     "type": "uint64",
+     "indexed": false,
+     "internalType": "uint64"
+    },
+    {
+     "name": "minVoting",
+     "type": "uint64",
+     "indexed": false,
+     "internalType": "uint64"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "event",
+   "name": "VotesCast",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "indexed": true,
+     "internalType": "uint256"
+    },
+    {
+     "name": "principal",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "voter",
+     "type": "bytes32",
+     "indexed": true,
+     "internalType": "bytes32"
+    },
+    {
+     "name": "weight",
+     "type": "uint256",
+     "indexed": false,
+     "internalType": "uint256"
+    },
+    {
+     "name": "choices",
+     "type": "uint8[]",
+     "indexed": false,
+     "internalType": "enum IShareholderMeeting.Choice[]"
+    }
+   ],
+   "anonymous": false
+  },
+  {
+   "type": "error",
+   "name": "AccessManagedInvalidAuthority",
+   "inputs": [
+    {
+     "name": "authority",
+     "type": "address",
+     "internalType": "address"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "AccessManagedRequiredDelay",
+   "inputs": [
+    {
+     "name": "caller",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "delay",
+     "type": "uint32",
+     "internalType": "uint32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "AccessManagedUnauthorized",
+   "inputs": [
+    {
+     "name": "caller",
+     "type": "address",
+     "internalType": "address"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "AlreadySigned",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "AlreadySupported",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "AlreadyVoted",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "DirectorChangeFailed",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "DraftAlreadyOpen",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "InvalidChoices",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "InvalidDirectorChange",
+   "inputs": [
+    {
+     "name": "removed",
+     "type": "address",
+     "internalType": "address"
+    },
+    {
+     "name": "added",
+     "type": "address",
+     "internalType": "address"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "InvalidMotions",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "InvalidProxy",
+   "inputs": [
+    {
+     "name": "agent",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "InvalidTerms",
+   "inputs": [
+    {
+     "name": "index",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "InvalidTiming",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "MeetingNotFound",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "NoSystemResolution",
+   "inputs": [
+    {
+     "name": "payloadHash",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "NoVotingPower",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "investorId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "NotConvenedByBoard",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "NotProposer",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "NotProxy",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "principal",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "voter",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "NotShareholder",
+   "inputs": [
+    {
+     "name": "wallet",
+     "type": "address",
+     "internalType": "address"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "ReentrancyGuardReentrantCall",
+   "inputs": []
+  },
+  {
+   "type": "error",
+   "name": "ResolutionMismatch",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "ResolutionNotUsable",
+   "inputs": [
+    {
+     "name": "resolutionId",
+     "type": "bytes32",
+     "internalType": "bytes32"
+    },
+    {
+     "name": "state",
+     "type": "uint8",
+     "internalType": "enum IShareholderMeeting.ResolutionState"
+    }
+   ]
+  },
+  {
+   "type": "error",
+   "name": "WrongPhase",
+   "inputs": [
+    {
+     "name": "meetingId",
+     "type": "uint256",
+     "internalType": "uint256"
+    },
+    {
+     "name": "phase",
+     "type": "uint8",
+     "internalType": "enum IShareholderMeeting.Phase"
     }
    ]
   },

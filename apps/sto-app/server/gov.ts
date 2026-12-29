@@ -56,7 +56,9 @@ export async function sign(proposalId: number, userId: number) {
 /** 签名满足门槛时执行提案 */
 async function finish(p: Row, userId: number, info: Awaited<ReturnType<typeof safeInfo>>, sender: PrivateKeyAccount) {
   const proposalId = p.id as number;
-  const sigs = await q('SELECT signer, signature FROM gov_signatures WHERE proposal_id=$1 AND nonce=$2', [proposalId, info.nonce.toString()]);
+  // 股东会更换董事后，离任董事之前的签名不再算数
+  const owners = new Set(info.owners.map((o) => o.toLowerCase()));
+  const sigs = (await q('SELECT signer, signature FROM gov_signatures WHERE proposal_id=$1 AND nonce=$2', [proposalId, info.nonce.toString()])).filter((s) => owners.has(s.signer.toLowerCase()));
   if (sigs.length < info.threshold) return { executed: false, signed: sigs.length, threshold: info.threshold };
   sigs.sort((a, b) => (BigInt(a.signer) < BigInt(b.signer) ? -1 : 1));
   // 同一提案只执行一次：先占住状态，失败再放回

@@ -11,11 +11,12 @@ const production = env.PRODUCTION === '1';
 
 export type ContractName =
   | 'AccessManager' | 'GovernanceMultisig' | 'IdentityRegistry' | 'ShareToken' | 'NavOracle'
-  | 'ShareExchange' | 'CashVoucher' | 'DividendDistributor' | 'CaseController' | 'CorporateActions';
+  | 'ShareExchange' | 'CashVoucher' | 'DividendDistributor' | 'CaseController' | 'CorporateActions'
+  | 'ShareholderMeeting' | 'GovernanceGuard';
 
 export interface Deployment {
   chainId: number; rpcUrl: string; deployedBlock: number;
-  params?: { noticePeriodSeconds?: number; adminDelaySeconds?: number };
+  params?: { noticePeriodSeconds?: number; adminDelaySeconds?: number; meetingNoticeSeconds?: number; meetingVotingSeconds?: number };
   contracts: Partial<Record<ContractName, `0x${string}` | null>>;
 }
 

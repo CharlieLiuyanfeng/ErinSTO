@@ -2,22 +2,23 @@ import type { FastifyInstance } from 'fastify';
 import { decodeAbiParameters, decodeEventLog, encodeAbiParameters, getAddress, hashTypedData, keccak256, zeroAddress, type Hex } from 'viem';
 import { action, need, newWallet, str, ROLES, type ActionOpts, type Role, type User } from './auth.ts';
 import { abiOf, addr, dep, encode, has, pub, read, send, signerOf } from './chain.ts';
-import { audit, getMeta, one, q } from './db.ts';
-import { fileHash, normName, open, saltedHash, seal, sealBytes } from './crypto.ts';
+import { audit, getMeta, one, q, type Row } from './db.ts';
+import { normName, open, saltedHash, seal } from './crypto.ts';
 import { checkGenesis, genesisLines, requireGenesis } from './init.ts';
 import { fail } from './errors.ts';
 import { setReductionNotice } from './settings.ts';
 import { span } from '../shared/duration.ts';
-import { adminActions, cancelAction, checkProposal, createAction, readyCount, releaseAction, submitAction } from './corporate.ts';
+import { adminActions, cancelAction, checkProposal, createAction, pendingResolutions, readyCount, releaseAction, submitAction } from './corporate.ts';
 import { resetTodos } from './resets.ts';
 import { bankTodos, payeeFinder } from './kyc.ts';
+import { adminMeetings, convene, directorPassword, meetingRoll, newDirectors, proposeCancel, releaseMeeting } from './meeting.ts';
+import { meetingBody, saveUpload } from './meeting-input.ts';
 import { propose, safeInfo, sign as govSign } from './gov.ts';
 import { cents, intId, qty } from './routes-portal.ts';
 import { bidProgress, distributions, market, minCutoff, navHistory, orders, people, register, toPerson, trades, walletMap, walletRequestStatus, withdrawals, ZERO32 } from './views.ts';
 import { events, syncEvents } from './indexer.ts';
 
 const STAFF = ROLES.filter((r) => r !== 'shareholder');
-const MAX_FILE = 10 * 1024 * 1024;
 const signer = async (u: User) => ({ userId: u.id, account: await signerOf(u.id) });
 const ts = (v: unknown, label: string): number => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : fail(`${label}无效`); };
 const hash32 = (v: unknown, label: string): Hex => (typeof v === 'string' && /^0x[0-9a-fA-F]{64}$/.test(v) ? v.toLowerCase() as Hex : fail(`${label}无效`));
@@ -48,7 +49,8 @@ export function adminRoutes(app: FastifyInstance) {
     const [m, inv, dep_, wds, props, navs, ds, wr, ready] = await Promise.all([market(), q("SELECT count(*)::int n FROM investors WHERE status='pending'"),
       q('SELECT status, bank_ref IS NOT NULL AS ref, count(*)::int n FROM deposits GROUP BY 1,2'), withdrawals(), q("SELECT id FROM gov_proposals WHERE status='open' AND id NOT IN (SELECT proposal_id FROM gov_signatures WHERE user_id=$1 AND nonce=$2)", [u.id, has('GovernanceMultisig') ? (await safeInfo()).nonce.toString() : '0']),
       q('SELECT status, count(*)::int n FROM nav_reports GROUP BY 1'), distributions(), q("SELECT count(*)::int n FROM wallet_requests WHERE status='requested'"), readyCount()]);
-    const [resets, banks] = await Promise.all([resetTodos(), bankTodos()]);
+    const [resets, banks] = await Promise.all([resetTodos(), bankTodos()]), decided = u.role === 'director' ? (await pendingResolutions()).length : 0;
+    const elected = u.role === 'compliance' ? (await newDirectors()).length : 0;
     const lapsed = u.role === 'compliance' ? (await Promise.all((await q("SELECT status, case_id FROM wallet_requests WHERE status='proposed'")).map(walletRequestStatus))).filter((s) => s === 'expired').length : 0;
     const nav = (s: string) => navs.find((r) => r.status === s)?.n ?? 0, d = (s: string) => dep_.filter((r) => r.status === s).reduce((a, r) => a + r.n, 0);
     const pend = wds.filter((w) => w.status === 'pending');
@@ -58,20 +60,14 @@ export function adminRoutes(app: FastifyInstance) {
       ['compliance', resets.issue, '份重置登录密码已批准，待生成一次性密码', 'investors'], ['director', resets.review, '份重置密码申请待复核', 'investors'], ['auditor', resets.review, '份重置密码申请待复核', 'investors'], ['treasurer', d('declared'), '笔入金待核对到账', 'cash'], ['treasurer', d('rejected'), '笔入金被驳回，待重新录入或退回', 'cash'],
       ['treasury_reviewer', d('proposed'), '笔入金待复核', 'cash'], ['treasurer', pend.filter((w) => !w.paid).length, '笔出金待付款', 'cash'], ['treasury_reviewer', pend.filter((w) => w.paid).length, '笔出金待核对', 'cash'],
       ['compliance', banks, '个收款银行账号待核对', 'investors'], ['auditor', toReview, '份冻结或限制资格的申请待复核', 'cases'], ['auditor', nav('draft'), '份净值报告待审计机构签名', 'nav'], ['nav_submitter', nav('signed'), '份净值报告待提交上链', 'nav'], ['nav_reviewer', nav('submitted'), '份净值待复核', 'nav'],
-      ['director', props.length, '份提案待你签署', 'governance'], ['director', ready, '项股本变动可以提交多签', 'capital'], ['treasurer', ds.filter((x) => x.status === 'finalized').length, '次分红待注资', 'dividends']];
+      ['director', props.length, '份提案待你签署', 'governance'], ['director', decided, '项股东会决议已通过，待发起执行', 'capital'], ['director', ready, '项股本变动可以提交多签', 'capital'], ['compliance', elected, '名新当选的董事待开通账户', 'meetings'], ['treasurer', ds.filter((x) => x.status === 'finalized').length, '次分红待注资', 'dividends']];
     return { market: m, todos: all.filter((t) => t[0] === u.role && t[1] > 0).map(([, n, text, page]) => ({ n, text, page })), recentTrades: (await named(await trades())).slice(0, 5),
       vouchers: await read<bigint>('CashVoucher', 'totalVouchers'), lastReconciledAt: Number(await read<bigint>('CashVoucher', 'lastReconciledAt')) };
   });
   const named = async (list: Awaited<ReturnType<typeof trades>>) => { const m = new Map((await people()).map((p) => [p.investorId, `${p.memberNo} ${p.pii.name}`])); return list.map((t) => ({ ...t, seller: m.get(t.seller) ?? t.seller, buyer: m.get(t.buyer) ?? t.buyer })); };
 
   // ---------- 附件 ----------
-  post('/documents', STAFF, async (u, b) => {
-    const buf = Buffer.from(str(b.content, '文件内容', MAX_FILE * 2), 'base64');
-    if (!buf.length || buf.length > MAX_FILE) fail('文件为空或超过 10 MB');
-    const h = fileHash(buf);
-    await q('INSERT INTO documents(hash,name,mime,content,uploaded_by,sealed) VALUES ($1,$2,$3,$4,$5,true) ON CONFLICT DO NOTHING', [h, str(b.name, '文件名', 200), str(b.mime || 'application/octet-stream', '类型', 100), sealBytes(buf), u.id]);
-    return { hash: h };
-  }, false, 'always');
+  post('/documents', STAFF, (u, b) => saveUpload(u.id, b), false, 'always');
 
   // ---------- 准入 ----------
   get('/investors', async (u) => {
@@ -314,17 +310,17 @@ export function adminRoutes(app: FastifyInstance) {
 
   // ---------- 股本变动：增资、回购、减资 ----------
   get('/capital', adminActions);
-  post('/capital', ['director'], async (u, b) => {
-    const kind = ['issue', 'buyback', 'reduce'].find((k) => k === b.kind) as 'issue' | 'buyback' | 'reduce' | undefined ?? fail('类型无效');
-    const name = str(b.name, '名称', 60), price = cents(b.price, kind === 'reduce' ? '每枚退款' : '单价');
-    const offers = kind === 'reduce' ? [] : (Array.isArray(b.offers) ? b.offers : []).map((x: any) => ({ investor: intId(x?.investor), shares: qty(x?.shares, '股数') }));
-    if (offers.length > 50 || (kind === 'buyback' && offers.length !== 1)) fail(kind === 'buyback' ? '每次回购只能选一名股东' : '一次最多邀请 50 人');
-    const shares = kind === 'reduce' ? qty(b.shares, '减资股数') : offers.reduce((s: bigint, x: any) => s + x.shares, 0n);
-    return { id: await createAction(u.id, { kind, name, price, shares, offers, closesAt: kind === 'reduce' ? 0 : ts(b.closesAt, '答复截止时间'), resolutionHash: await document(b.evidenceHash, '决议文件') }) };
-  }, false);
+  post('/capital', ['director'], async (u, b) => ({ id: await createAction(u.id, { resolutionId: hash32(b.resolutionId, '决议编号'), closesAt: b.closesAt ? ts(b.closesAt, '答复截止时间') : 0 }) }), false);
   post('/capital/notice', ['director'], async (u, b) => setReductionNotice(u.id, Number(b.seconds)));
   post('/capital/:id/cancel', ['director'], async (u, _b, a) => cancelAction(u.id, intId(a.id)), false);
   post('/capital/:id/submit', ['director'], async (u, _b, a) => ({ proposalId: await submitAction(u.id, intId(a.id)) }));
+
+  // ---------- 股东会 ----------
+  get('/meetings', adminMeetings);
+  get('/meetings/:id/roll', (_u, req) => meetingRoll(intId(req.params.id)), 'director', 'compliance', 'auditor');
+  post('/meetings', ['director'], async (u, b) => convene(u.id, await meetingBody(b)));
+  post('/meetings/:id/cancel', ['director'], async (u, _b, a) => ({ proposalId: await proposeCancel(u.id, intId(a.id)) }));
+  action(app, '/api/admin/directors/:id/password', ['compliance'], (req) => directorPassword(req.user.id, intId((req as any).params.id)), { onceOnly: { shown: true } });
 
   // ---------- 案件：冻结、换钱包、特殊划转、质押 ----------
   const KIND = ['绑定新钱包', '更换钱包', '特殊划转', '解冻', '质押登记', '解除质押', '冻结', '限制资格', '提前 KYC 到期日'], REVIEWED = [6, 7, 8], CST = ['none', 'proposed', 'executed', 'rejected', 'expired'];
@@ -430,7 +426,7 @@ export function adminRoutes(app: FastifyInstance) {
     return { id: await propose(u.id, { evidence: ev, ...p }) };
   });
   post('/proposals/:id/sign', ['director'], async (u, _b, a) => { await checkProposal(intId(a.id)); await checkGenesis(intId(a.id)); return govSign(intId(a.id), u.id); }, true, 'always');
-  post('/proposals/:id/cancel', ['director', 'compliance', 'treasurer'], async (u, _b, a) => { await syncEvents(); if (!(await one("UPDATE gov_proposals SET status='cancelled', closed_at=now() WHERE id=$1 AND status='open' AND created_by=$2 RETURNING id", [intId(a.id), u.id]))) fail('只有发起人可以撤回未执行的提案', 'FORBIDDEN', 403); await releaseAction(intId(a.id)); }, true, 'always');
+  post('/proposals/:id/cancel', ['director', 'compliance', 'treasurer'], async (u, _b, a) => { await syncEvents(); if (!(await one("UPDATE gov_proposals SET status='cancelled', closed_at=now() WHERE id=$1 AND status='open' AND created_by=$2 RETURNING id", [intId(a.id), u.id]))) fail('只有发起人可以撤回未执行的提案', 'FORBIDDEN', 403); await releaseAction(intId(a.id)); await releaseMeeting(intId(a.id)); }, true, 'always');
 
   type Built = Omit<Parameters<typeof propose>[1], 'evidence'>;
   /** 提案只能从这张清单里选，不接受任意目标和调用数据 */
@@ -462,15 +458,20 @@ export function adminRoutes(app: FastifyInstance) {
   }
 
   // ---------- 日志 ----------
+  /** 计票之前不显示谁投了什么 */
+  async function hideVotes<T extends Row>(rows: T[]): Promise<T[]> {
+    const done = new Set((await events('ShareholderMeeting', 'MeetingFinalized')).map((e) => String(e.args.meetingId)));
+    return rows.map((r) => (r.name === 'VotesCast' && !done.has(String(r.args.meetingId)) ? { ...r, args: { ...r.args, choices: '计票后显示' } } : r));
+  }
   get('/events', async (_u, req) => {
     const before = Number(req.query.before) || Number.MAX_SAFE_INTEGER;
-    return { chain: await q('SELECT block, log_index, ts, tx_hash, contract, name, args FROM events WHERE block < $1 ORDER BY block DESC, log_index DESC LIMIT 100', [before]),
+    return { chain: await hideVotes(await q('SELECT block, log_index, ts, tx_hash, contract, name, args FROM events WHERE block < $1 ORDER BY block DESC, log_index DESC LIMIT 100', [before])),
       audit: await q('SELECT a.id, a.action, a.detail, a.created_at, u.display_name AS who, u.role FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 100'),
       failed: await q("SELECT t.id, t.contract, t.fn, t.error, t.created_at, u.display_name AS who FROM tx_log t LEFT JOIN users u ON u.id=t.user_id WHERE t.status='failed' ORDER BY t.id DESC LIMIT 50") };
   });
   app.get('/api/admin/events.csv', { preHandler: need(...STAFF) }, async (req, reply) => {
     await audit(req.user.id, '导出链上日志');
-    const rows = await q('SELECT * FROM events ORDER BY block, log_index');
+    const rows = await hideVotes(await q('SELECT * FROM events ORDER BY block, log_index'));
     return reply.type('text/csv; charset=utf-8').header('content-disposition', 'attachment; filename="chain-events.csv"').send(csv([['区块', '序号', '时间', '合约', '事件', '参数', '交易哈希'], ...rows.map((e) => [e.block, e.log_index, new Date(Number(e.ts) * 1000).toISOString(), e.contract, e.name, JSON.stringify(e.args), e.tx_hash])]));
   });
 }

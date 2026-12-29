@@ -13,6 +13,8 @@ import { authRoutes, big, need } from './auth.ts';
 import { portalRoutes } from './routes-portal.ts';
 import { adminRoutes } from './routes-admin.ts';
 import { maySeeResolution, staffMaySee } from './corporate.ts';
+import { isMeetingDoc, maySeeMeeting } from './meeting.ts';
+import { personOfUser } from './views.ts';
 import { startKeeper } from './keeper.ts';
 import { AppError } from './errors.ts';
 import { openBytes, randomHex32 } from './crypto.ts';
@@ -57,10 +59,10 @@ export async function buildApp() {
   authRoutes(app); portalRoutes(app); adminRoutes(app); initRoutes(app); resetRoutes(app); kycRoutes(app);
   app.get('/api/docs/:hash', { preHandler: need() }, async (req: any, reply) => {
     const d = await one(`SELECT d.name,d.mime,d.content,d.sealed,EXISTS(SELECT 1 FROM nav_reports r WHERE r.report_hash=d.hash AND r.status='approved') AS public FROM documents d WHERE hash=$1`, [String(req.params.hash).toLowerCase()]);
-    // 股东只能下载已通过复核的净值报告,以及与自己有关的增资、回购、减资决议
-    if (!d || (req.user.role === 'shareholder' && !d.public && !(await maySeeResolution(req.user.id, String(req.params.hash).toLowerCase())))) throw new AppError('文件不存在', 'NOT_FOUND', 404);
+    // 股东只能下载已通过复核的净值报告,以及与自己有关的增资、回购、减资决议和股东会文件
+    if (!d || (req.user.role === 'shareholder' && !d.public && !(await maySeeResolution(req.user.id, String(req.params.hash).toLowerCase())) && !(await maySeeMeeting(await personOfUser(req.user.id), String(req.params.hash).toLowerCase())))) throw new AppError('文件不存在', 'NOT_FOUND', 404);
     if (req.user.role !== 'shareholder' && !d.public) {
-      if (!(await staffMaySee(req.user, String(req.params.hash).toLowerCase()))) throw new AppError('你的岗位不能查看这份附件', 'FORBIDDEN', 403);
+      if (!(await staffMaySee(req.user, String(req.params.hash).toLowerCase())) && !(await isMeetingDoc(String(req.params.hash).toLowerCase()))) throw new AppError('你的岗位不能查看这份附件', 'FORBIDDEN', 403);
       await audit(req.user.id, '下载附件', { hash: String(req.params.hash).toLowerCase() });
     }
     return reply.type('application/octet-stream').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`).send(d.sealed ? openBytes(Buffer.from(d.content)) : Buffer.from(d.content));

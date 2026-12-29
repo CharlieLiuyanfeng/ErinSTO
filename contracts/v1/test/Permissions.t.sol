@@ -28,7 +28,7 @@ contract PermissionsTest is Base {
             c.auditor,
             address(this)
         ];
-        for (uint64 role = StoRoles.EXCHANGE; role <= StoRoles.NAV_ADJUSTER; ++role) {
+        for (uint64 role = StoRoles.EXCHANGE; role <= StoRoles.RESOLUTION_CONSUMER; ++role) {
             for (uint256 i; i < people.length; ++i) {
                 (bool member,) = d.manager.hasRole(role, people[i]);
                 assertFalse(member);
@@ -43,7 +43,7 @@ contract PermissionsTest is Base {
 
     /// 每个 restricted 函数对外人都拒绝。选择器来自编译产物,新增函数漏配权限也会被发现
     function test_everyRestrictedFunctionRejectsOutsider() public {
-        string[8] memory names = [
+        string[9] memory names = [
             "IdentityRegistry",
             "ShareToken",
             "NavOracle",
@@ -51,9 +51,10 @@ contract PermissionsTest is Base {
             "ShareExchange",
             "DividendDistributor",
             "CaseController",
-            "CorporateActions"
+            "CorporateActions",
+            "ShareholderMeeting"
         ];
-        address[8] memory targets = [
+        address[9] memory targets = [
             address(registry),
             address(token),
             address(oracle),
@@ -61,10 +62,11 @@ contract PermissionsTest is Base {
             address(exchange),
             address(distributor),
             address(cases),
-            address(corporate)
+            address(corporate),
+            address(meeting)
         ];
         // 不受角色限制的写函数:由股东身份或公开条件约束
-        string[18] memory open = [
+        string[26] memory open = [
             "approve(address,uint256)",
             "transfer(address,uint256)",
             "transferFrom(address,address,uint256)",
@@ -82,7 +84,15 @@ contract PermissionsTest is Base {
             "allocateRofr(uint256)",
             "closeInvalidOrders(uint256[])",
             "finalizeSnapshot(uint256)",
-            "claim(uint256)"
+            "claim(uint256)",
+            "propose((bytes32,uint64,uint64,(uint8,bool,bytes32,bytes)[]))",
+            "support(uint256)",
+            "withdrawProposal(uint256)",
+            "appointProxy(uint256,bytes32)",
+            "castVotes(uint256,bytes32,uint8[])",
+            "finalize(uint256)",
+            "executeDirectorChange(bytes32)",
+            "signMinutes(uint256,bytes32)"
         ];
         uint256 restrictedCount;
         for (uint256 i; i < names.length; ++i) {
@@ -135,7 +145,7 @@ contract PermissionsTest is Base {
         return false;
     }
 
-    function _isOpen(string[18] memory open, string memory sig) private pure returns (bool) {
+    function _isOpen(string[26] memory open, string memory sig) private pure returns (bool) {
         for (uint256 i; i < open.length; ++i) {
             if (keccak256(bytes(open[i])) == keccak256(bytes(sig))) return true;
         }

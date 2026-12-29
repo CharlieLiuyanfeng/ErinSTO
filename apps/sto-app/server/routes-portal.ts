@@ -8,6 +8,8 @@ import { fail } from './errors.ts';
 import { company } from './init.ts';
 import { CREDIT_CODE_BAD, idLabel, normId, validCreditCode } from '../shared/roster.ts';
 import { inviteCount, portalActions, reductionNotices, respond } from './corporate.ts';
+import { appoint, markViewed, meetingTodo, portalMeetings, proposeByHolder, signMinutes, support, vote, withdraw } from './meeting.ts';
+import { meetingBody, saveUpload } from './meeting-input.ts';
 import { bidProgress, cashLedger, distributions, market, navHistory, orders, people, personOfUser, priceHistory, reserve, trades, walletRequestStatus, withdrawals, ZERO32, type Person } from './views.ts';
 
 /** 正整数（股数） */
@@ -58,7 +60,7 @@ export function portalRoutes(app: FastifyInstance) {
     const [pos, ds] = await Promise.all([position(p), distributions()]);
     const open = ds.filter((d) => d.status === 'open');
     const claim = await Promise.all(open.map((d) => read<bigint>('DividendDistributor', 'claimable', [BigInt(d.id), p.investorId])));
-    return { market: m, person, position: pos, claimable: claim.reduce((a, b) => a + b, 0n), invites: await inviteCount(p.id), notices: (await reductionNotices(p)).length };
+    return { market: m, person, position: pos, claimable: claim.reduce((a, b) => a + b, 0n), invites: await inviteCount(p.id), notices: (await reductionNotices(p)).length, meetings: await meetingTodo(p) };
   });
 
   get('/nav', async () => {
@@ -115,6 +117,8 @@ export function portalRoutes(app: FastifyInstance) {
   });
 
   get('/capital', async (u) => { const p = await member(u); return { market: await market(), cash: await read<bigint>('CashVoucher', 'availableOf', [p.investorId]), list: await portalActions(p), notices: await reductionNotices(p) }; });
+
+  get('/meetings', async (u) => portalMeetings(await member(u)));
 
   get('/account', async (u) => {
     const p = await personOfUser(u.id);
@@ -194,6 +198,22 @@ export function portalRoutes(app: FastifyInstance) {
     const accept = b.accept === true;
     await respond(u.id, await member(u), intId(a.id), { accept, shares: accept ? qty(b.shares) : 0n, price: accept ? cents(b.price, '价格') : 0n });
   });
+  // ---------- 股东会 ----------
+  post('/documents', async (u, b) => {
+    await member(u);
+    // 股东只在提议议案时上传附件，每天限 20 份，避免占满存储
+    if ((await one("SELECT count(*)::int AS n FROM documents WHERE uploaded_by=$1 AND created_at > now() - interval '1 day'", [u.id]))!.n >= 20) fail('今天上传的附件太多，请明天再试', 'TOO_MANY', 429);
+    return saveUpload(u.id, b);
+  }, false);
+  post('/meetings', async (u, b) => proposeByHolder(u.id, await member(u), { ...await meetingBody(b, u.id), startsAt: 0 }));
+  const meeting = (name: string, fn: (u: User, p: Person, id: number, b: any) => Promise<unknown>, pin = true) => post(`/meetings/:id/${name}`, async (u, b, a) => fn(u, await member(u), intId(a.id), b), pin);
+  meeting('support', (u, _p, id) => support(u.id, id));
+  meeting('withdraw', (u, _p, id) => withdraw(u.id, id));
+  meeting('view', (_u, p, id) => markViewed(p, id), false);
+  meeting('proxy', (u, p, id, b) => appoint(u.id, p, id, b.memberNo ? str(b.memberNo, '受托人的股东编号', 20) : ''));
+  meeting('vote', (u, p, id, b) => vote(u.id, p, id, b.principal ? str(b.principal, '委托人的股东编号', 20) : '', b.choices));
+  meeting('sign-minutes', (u, _p, id) => signMinutes(u.id, id));
+
   post('/wallet-requests', async (u, b) => {
     await member(u);
     if (await one("SELECT 1 FROM wallet_requests WHERE user_id=$1 AND status IN ('requested','proposed')", [u.id])) fail('已有一份换钱包申请在处理中', 'EXISTS', 409);

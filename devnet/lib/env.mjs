@@ -65,6 +65,8 @@ export const PARAMS = {
   caseDelay: 0,
   caseTtl: 30 * 86400,
   adminDelay: seconds("ADMIN_DELAY_SECONDS", 48 * 3600),
+  meetingNotice: seconds("MEETING_NOTICE_SECONDS", PRODUCTION ? 15 * 86400 : 60),
+  meetingVoting: seconds("MEETING_VOTING_SECONDS", PRODUCTION ? 86400 : 60),
   governanceThreshold: 3,
 };
 

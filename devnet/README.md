@@ -30,7 +30,7 @@ npm run dev
 | `npm run dev` | 启动测试链并部署合约 |
 | `npm run up` / `npm run deploy` | 只启动 / 只部署一套新合约 |
 | `npm run seed` | 可选:登记 6 名虚构股东,发行 1,000,000 枚,双人入金,发布 NAV 10.00。每套合约只能运行一次。要连接股东门户和管理后台时不要运行,它们有自己的虚构数据脚本 |
-| `npm run smoke` | 另外部署一套合约,用 50 名虚构股东检查 11 个流程,约 70 秒 |
+| `npm run smoke` | 另外部署一套合约,用 50 名虚构股东检查 13 个流程(含股东会和更换董事),约 100 秒 |
 | `npm run drill` | 故障演练:停 1 个、停 2 个节点再恢复,一般 1 至 5 分钟 |
 | `npm run status` | 查看各节点高度 |
 | `npm run stop` | 停止,保留数据 |
@@ -71,6 +71,8 @@ npm run dev
 | `NOTICE_PERIOD_SECONDS` | 10 | NAV 公示期。正式值为 24 小时 |
 | `NAV_VALIDITY_SECONDS` | 15552000 | NAV 有效期,180 天 |
 | `ROFR_NOTICE_SECONDS` | 60 | 优先购买通知期。功能默认开启。正式建议值为 30 天,也是合约允许的上限。部署后可在管理后台「交易规则」修改 |
+| `MEETING_NOTICE_SECONDS` | 60 | 股东会通知期。正式值为 15 天 |
+| `MEETING_VOTING_SECONDS` | 60 | 股东会最短投票时间。正式值为 24 小时 |
 | `ADMIN_DELAY_SECONDS` | 172800 | 升级合约和改权限的延时,48 小时 |
 | `CONTRACTS_DIR` | `../contracts/v1` | 合约源码目录 |
 
@@ -78,7 +80,7 @@ npm run dev
 
 ## 治理多签
 
-治理地址是真实部署的 Safe 1.4.1,5 名签名人、3 人同意。`lib/safe.mjs` 的 `execAsGovernance` 收集签名并提交。Safe 会把内部错误统一报成 GS013,该函数会先模拟一次,给出真正的原因。
+治理地址是真实部署的 Safe 1.4.1,5 名签名人、3 人同意。部署时已启用股东会模块并装上守卫,更换签名人须先有股东会决议。`lib/safe.mjs` 的 `execAsGovernance` 收集签名并提交。Safe 会把内部错误统一报成 GS013,该函数会先模拟一次,给出真正的原因。
 
 ## 与正式环境的差别
 

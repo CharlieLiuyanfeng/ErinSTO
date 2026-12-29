@@ -25,6 +25,7 @@
     "test:enroll": "node test/enroll.ts",
     "test:wallet": "node test/wallet.ts",
     "test:init": "node test/init.ts",
+    "test:meeting": "node test/meeting.ts",
     "e2e": "node test/e2e.ts"
   },
   "dependencies": {

@@ -2,12 +2,12 @@
 pragma solidity 0.8.24;
 
 /// @title 公司行为:增资、回购、减资、拆股
-/// @notice 全部由 GOVERNANCE 执行并附决议哈希。每次都在同一笔交易内更新股本并重算 NAV。
+/// @notice 全部由 GOVERNANCE 执行,并须引用一份已通过、条款一致的股东会决议。每次都在同一笔交易内更新股本并重算 NAV。
 interface ICorporateActions {
-    event CapitalIncreased(bytes32 indexed resolutionHash, uint256 shares, uint256 proceeds);
-    event SharesBoughtBack(bytes32 indexed resolutionHash, address indexed wallet, uint256 shares, uint256 price);
-    event CapitalReduced(bytes32 indexed resolutionHash, uint256 shares, uint256 paidOut);
-    event StockSplit(bytes32 indexed resolutionHash, uint256 factor);
+    event CapitalIncreased(bytes32 indexed resolutionId, uint256 shares, uint256 proceeds);
+    event SharesBoughtBack(bytes32 indexed resolutionId, address indexed wallet, uint256 shares, uint256 price);
+    event CapitalReduced(bytes32 indexed resolutionId, uint256 shares, uint256 paidOut);
+    event StockSplit(bytes32 indexed resolutionId, uint256 factor);
 
     error LengthMismatch();
     error InvalidSupply();
@@ -24,7 +24,7 @@ interface ICorporateActions {
         address[] calldata wallets,
         uint256[] calldata amounts,
         uint256 price,
-        bytes32 resolutionHash,
+        bytes32 resolutionId,
         bytes[] calldata subscriberConsents
     ) external;
     /// @notice 付款与注销同一笔完成,公司不持有库存股。NAV 有效时受区间约束,过期时按决议价
@@ -33,7 +33,7 @@ interface ICorporateActions {
         address wallet,
         uint256 amount,
         uint256 price,
-        bytes32 resolutionHash,
+        bytes32 resolutionId,
         bytes calldata sellerConsent
     ) external;
     /// @notice 等比减资。各钱包注销数由链下按 G-04 算出,合约复核合计与比例误差
@@ -41,17 +41,17 @@ interface ICorporateActions {
         address[] calldata wallets,
         uint256[] calldata amounts,
         uint256 paidPerShare,
-        bytes32 resolutionHash
+        bytes32 resolutionId
     ) external;
     /// @notice 执行时自动撤销所有挂单(减资同样)
-    function split(uint256 factor, bytes32 resolutionHash) external;
+    function split(uint256 factor, bytes32 resolutionId) external;
     /// @notice 增资时认购人需要签名的 EIP-712 摘要
-    function subscriptionDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionHash)
+    function subscriptionDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionId)
         external
         view
         returns (bytes32);
     /// @notice 回购时卖方需要签名的 EIP-712 摘要
-    function buybackDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionHash)
+    function buybackDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionId)
         external
         view
         returns (bytes32);

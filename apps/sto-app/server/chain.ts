@@ -10,7 +10,7 @@ import { selfSigner, signTx, type SelfSigner } from './self-custody.ts';
 import { CHAIN_NAME } from '../shared/chain-name.ts';
 
 const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'abi/abis.json'), 'utf8')) as Record<string, Abi>;
-const INTERNAL: ContractName[] = ['IdentityRegistry', 'ShareToken', 'NavOracle', 'ShareExchange', 'CashVoucher', 'DividendDistributor', 'CaseController', 'CorporateActions'];
+const INTERNAL: ContractName[] = ['IdentityRegistry', 'ShareToken', 'NavOracle', 'ShareExchange', 'CashVoucher', 'DividendDistributor', 'CaseController', 'CorporateActions', 'ShareholderMeeting'];
 /** 所有合约的错误合在一起，便于解码跨合约冒泡的 revert */
 const allErrors = Object.values(raw).flat().filter((x: any, i, a) => x.type === 'error' && a.findIndex((y: any) => y.type === 'error' && y.name === x.name && y.inputs.length === x.inputs.length) === i);
 export const abiOf = (n: ContractName): Abi => {

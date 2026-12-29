@@ -7,6 +7,7 @@ import {ICorporateActions} from "../src/interfaces/ICorporateActions.sol";
 import {IIdentityRegistry} from "../src/interfaces/IIdentityRegistry.sol";
 import {INavOracle} from "../src/interfaces/INavOracle.sol";
 import {IShareExchange} from "../src/interfaces/IShareExchange.sol";
+import {IShareholderMeeting} from "../src/interfaces/IShareholderMeeting.sol";
 import {IShareToken} from "../src/interfaces/IShareToken.sol";
 
 contract CaseControllerTest is Market {
@@ -455,25 +456,38 @@ contract CorporateActionsTest is Market {
 
     function _issue(uint256 firstId, uint256 n, uint256 each, uint256 price) internal {
         address[] memory wallets = new address[](n);
+        bytes32[] memory ids = new bytes32[](n);
         uint256[] memory amounts = new uint256[](n);
         bytes[] memory sigs = new bytes[](n);
         for (uint256 i; i < n; ++i) {
-            (wallets[i], amounts[i]) = (w(firstId + i), each);
-            sigs[i] = _subscription(firstId + i, each, price, WHY);
+            (wallets[i], ids[i], amounts[i]) = (w(firstId + i), id(firstId + i), each);
+        }
+        bytes32 r = _passIncrease(ids, amounts, price);
+        for (uint256 i; i < n; ++i) {
+            sigs[i] = _subscription(firstId + i, each, price, r);
         }
         vm.prank(p.governance);
-        corporate.issueForCash(wallets, amounts, price, WHY, sigs);
+        corporate.issueForCash(wallets, amounts, price, r, sigs);
     }
 
-    function _consent(uint256 i, uint256 amount, uint256 price) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(100_000 + i, corporate.buybackDigest(w(i), amount, price, WHY));
-        return abi.encodePacked(r, s, v);
+    /// @dev 只给一名投资人额度的增资决议
+    function _passOne(uint256 i, uint256 amount, uint256 price) internal returns (bytes32) {
+        bytes32[] memory ids = new bytes32[](1);
+        uint256[] memory amounts = new uint256[](1);
+        (ids[0], amounts[0]) = (id(i), amount);
+        return _passIncrease(ids, amounts, price);
+    }
+
+    function _consent(uint256 i, uint256 amount, uint256 price, bytes32 r) internal view returns (bytes memory) {
+        (uint8 v, bytes32 a, bytes32 b) = vm.sign(100_000 + i, corporate.buybackDigest(w(i), amount, price, r));
+        return abi.encodePacked(a, b, v);
     }
 
     function _buyback(uint256 i, uint256 amount, uint256 price) internal {
-        bytes memory sig = _consent(i, amount, price);
+        bytes32 r = _passBuyback(i, amount, price);
+        bytes memory sig = _consent(i, amount, price, r);
         vm.prank(p.governance);
-        corporate.buyback(w(i), amount, price, WHY, sig);
+        corporate.buyback(w(i), amount, price, r, sig);
     }
 
     function test_TC_G01_G02_issue() public {
@@ -500,30 +514,33 @@ contract CorporateActionsTest is Market {
     /// 没有认购人本人对股数、价格和决议的签名,治理不能扣款
     function test_issueNeedsEachSubscribersSignature() public {
         uint256 cash = voucher.availableOf(id(1));
+        bytes32 r = _passOne(1, 200, PAR);
+        bytes32 r2 = _passOne(1, 200, PAR); // 条款相同的另一份决议
         bytes[] memory sigs = new bytes[](1);
         vm.expectRevert(ICorporateActions.InvalidConsent.selector);
-        _issueOne(w(1), 1, cash, WHY, sigs);
-        sigs[0] = _subscription(2, 100, PAR, WHY); // 别人的签名
+        _issueOne(w(1), 100, PAR, r, sigs);
+        sigs[0] = _subscription(2, 100, PAR, r); // 别人的签名
         vm.expectRevert(ICorporateActions.InvalidConsent.selector);
-        _issueOne(w(1), 100, PAR, WHY, sigs);
-        sigs[0] = _consent(1, 100, PAR); // 回购同意书不能当作认购
+        _issueOne(w(1), 100, PAR, r, sigs);
+        sigs[0] = _consent(1, 100, PAR, r); // 回购同意书不能当作认购
         vm.expectRevert(ICorporateActions.InvalidConsent.selector);
-        _issueOne(w(1), 100, PAR, WHY, sigs);
+        _issueOne(w(1), 100, PAR, r, sigs);
 
-        sigs[0] = _subscription(1, 100, PAR, WHY);
+        sigs[0] = _subscription(1, 100, PAR, r);
         vm.expectRevert(ICorporateActions.InvalidConsent.selector);
-        _issueOne(w(1), 101, PAR, WHY, sigs);
+        _issueOne(w(1), 101, PAR, r, sigs);
         vm.expectRevert(ICorporateActions.InvalidConsent.selector);
-        _issueOne(w(1), 100, PAR + 1, WHY, sigs);
-        vm.expectRevert(ICorporateActions.InvalidConsent.selector);
-        _issueOne(w(1), 100, PAR, NAME, sigs);
+        _issueOne(w(1), 100, PAR, r2, sigs);
         assertEq(voucher.availableOf(id(1)), cash);
 
-        _issueOne(w(1), 100, PAR, WHY, sigs);
+        _issueOne(w(1), 100, PAR, r, sigs);
         assertEq(voucher.availableOf(id(1)), cash - 100 * PAR);
-        bytes32 digest = corporate.subscriptionDigest(w(1), 100, PAR, WHY);
-        vm.expectRevert(abi.encodeWithSelector(ICorporateActions.ConsentAlreadyUsed.selector, digest));
-        _issueOne(w(1), 100, PAR, WHY, sigs);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IShareholderMeeting.ResolutionNotUsable.selector, r, IShareholderMeeting.ResolutionState.Executed
+            )
+        );
+        _issueOne(w(1), 100, PAR, r, sigs);
     }
 
     function test_issueLengthsMustMatch() public {
@@ -537,12 +554,119 @@ contract CorporateActionsTest is Market {
         amount = bound(amount, 1, 1_000);
         price = bound(price, 1, 10_000);
         signed = bound(signed, 1, 1_000);
+        bytes32 r = _passOne(1, 1_000, price);
         bytes[] memory sigs = new bytes[](1);
-        sigs[0] = _subscription(1, signed, price, WHY);
+        sigs[0] = _subscription(1, signed, price, r);
         uint256 cash = voucher.availableOf(id(1));
         if (signed != amount) vm.expectRevert(ICorporateActions.InvalidConsent.selector);
-        _issueOne(w(1), amount, price, WHY, sigs);
+        _issueOne(w(1), amount, price, r, sigs);
         assertEq(voucher.availableOf(id(1)), signed == amount ? cash - amount * price : cash);
+    }
+
+    /// 股东会给每个人的额度就是上限;价格必须一致;没有额度的人不能参加
+    function testFuzz_issueWithinApprovedTerms(uint256 allotted, uint256 amount, uint256 price, uint256 who) public {
+        allotted = bound(allotted, 1, 1_000);
+        amount = bound(amount, 1, 1_100);
+        price = bound(price, PAR - 1, PAR + 1);
+        who = bound(who, 1, 2);
+        bytes32 r = _passOne(1, allotted, PAR);
+        bytes[] memory sigs = new bytes[](1);
+        sigs[0] = _subscription(who, amount, price, r);
+        uint256 supply = token.totalSupply();
+        bool ok = who == 1 && price == PAR && amount <= allotted;
+        if (!ok) vm.expectRevert(abi.encodeWithSelector(IShareholderMeeting.ResolutionMismatch.selector, r));
+        _issueOne(w(who), amount, price, r, sigs);
+        assertEq(token.totalSupply(), ok ? supply + amount : supply);
+    }
+
+    /// 同一人用两个钱包认购,合计不能超过额度
+    function test_issueAllotmentSharedAcrossWallets() public {
+        _bindSecond(1);
+        bytes32 r = _passOne(1, 100, PAR);
+        address[] memory wallets = new address[](2);
+        uint256[] memory amounts = new uint256[](2);
+        (wallets[0], wallets[1], amounts[0], amounts[1]) = (w(1), w2(1), 60, 41);
+        vm.prank(p.governance);
+        vm.expectRevert(abi.encodeWithSelector(IShareholderMeeting.ResolutionMismatch.selector, r));
+        corporate.issueForCash(wallets, amounts, PAR, r, new bytes[](2));
+        amounts[1] = 40;
+        bytes[] memory sigs = new bytes[](2);
+        sigs[0] = _subscription(1, 60, PAR, r);
+        (uint8 v, bytes32 a, bytes32 b) = vm.sign(200_001, corporate.subscriptionDigest(w2(1), 40, PAR, r));
+        sigs[1] = abi.encodePacked(a, b, v);
+        vm.prank(p.governance);
+        corporate.issueForCash(wallets, amounts, PAR, r, sigs);
+        assertEq(token.balanceOfInvestor(id(1)), 1100);
+    }
+
+    /// 四种股本变动都不能没有决议,也不能借用别的事项的决议
+    function test_everyActionNeedsMatchingResolution() public {
+        bytes32 general = _pass(IShareholderMeeting.Matter.General, "");
+        bytes32[2] memory bad = [WHY, general];
+        address[] memory wallets = new address[](1);
+        uint256[] memory amounts = new uint256[](1);
+        (wallets[0], amounts[0]) = (w(1), 1);
+        for (uint256 i; i < 2; ++i) {
+            bytes memory err = i == 0
+                ? abi.encodeWithSelector(
+                    IShareholderMeeting.ResolutionNotUsable.selector, WHY, IShareholderMeeting.ResolutionState.Unknown
+                )
+                : abi.encodeWithSelector(IShareholderMeeting.ResolutionMismatch.selector, general);
+            vm.startPrank(p.governance);
+            vm.expectRevert(err);
+            corporate.issueForCash(wallets, amounts, PAR, bad[i], new bytes[](1));
+            vm.expectRevert(err);
+            corporate.buyback(w(1), 1, PAR, bad[i], "");
+            vm.expectRevert(err);
+            corporate.reduceCapital(wallets, amounts, 1, bad[i]);
+            vm.expectRevert(err);
+            corporate.split(2, bad[i]);
+            vm.stopPrank();
+        }
+        assertEq(token.totalSupply(), SUPPLY);
+    }
+
+    function test_buybackReductionSplitTermsAreExact() public {
+        bytes32 r = _passBuyback(1, 10, PAR);
+        bytes memory err = abi.encodeWithSelector(IShareholderMeeting.ResolutionMismatch.selector, r);
+        vm.startPrank(p.governance);
+        vm.expectRevert(err);
+        corporate.buyback(w(2), 10, PAR, r, "");
+        vm.expectRevert(err);
+        corporate.buyback(w(1), 9, PAR, r, "");
+        vm.expectRevert(err);
+        corporate.buyback(w(1), 10, PAR + 1, r, "");
+        vm.stopPrank();
+        r = _pass(IShareholderMeeting.Matter.CapitalReduction, abi.encode(100_000, 100));
+        uint256[] memory amounts = _three(100, 100, 99_801);
+        vm.expectRevert(abi.encodeWithSelector(IShareholderMeeting.ResolutionMismatch.selector, r));
+        _reduceWith(amounts, 100, r);
+        amounts[2] = 99_800;
+        vm.expectRevert(abi.encodeWithSelector(IShareholderMeeting.ResolutionMismatch.selector, r));
+        _reduceWith(amounts, 101, r);
+        _reduceWith(amounts, 100, r);
+        r = _pass(IShareholderMeeting.Matter.Split, abi.encode(2));
+        vm.prank(p.governance);
+        vm.expectRevert(abi.encodeWithSelector(IShareholderMeeting.ResolutionMismatch.selector, r));
+        corporate.split(3, r);
+    }
+
+    /// 拆股改变了每枚的含义,之前通过的股本决议不能再用
+    function test_splitVoidsEarlierCapitalResolutions() public {
+        bytes32 r = _passBuyback(1, 10, PAR);
+        bytes32 general = _pass(IShareholderMeeting.Matter.General, "");
+        bytes32 s = _pass(IShareholderMeeting.Matter.Split, abi.encode(2));
+        vm.startPrank(p.governance);
+        corporate.split(2, s);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IShareholderMeeting.ResolutionNotUsable.selector, r, IShareholderMeeting.ResolutionState.Voided
+            )
+        );
+        corporate.buyback(w(1), 10, 500, r, "");
+        vm.stopPrank();
+        assertEq(uint8(meeting.resolutionState(general)), uint8(IShareholderMeeting.ResolutionState.Passed));
+        _buyback(1, 10, 500);
     }
 
     function test_TC_G03_batchCap() public {
@@ -553,24 +677,40 @@ contract CorporateActionsTest is Market {
         address[] memory wallets = new address[](3);
         uint256[] memory amounts = new uint256[](3);
         bytes[] memory sigs = new bytes[](3);
+        bytes32[] memory ids = new bytes32[](3);
         for (uint256 i; i < 3; ++i) {
-            (wallets[i], amounts[i]) = (w(60 + i), 1);
-            sigs[i] = _subscription(60 + i, 1, PAR, WHY);
+            (wallets[i], ids[i], amounts[i]) = (w(60 + i), id(60 + i), 1);
+        }
+        bytes32 r = _passIncrease(ids, amounts, PAR);
+        for (uint256 i; i < 3; ++i) {
+            sigs[i] = _subscription(60 + i, 1, PAR, r);
         }
         _expectReject(IShareToken.TransferCode.HolderCapExceeded, address(0), address(0), 0);
         vm.prank(p.governance);
-        corporate.issueForCash(wallets, amounts, PAR, WHY, sigs);
+        corporate.issueForCash(wallets, amounts, PAR, r, sigs);
         _issue(60, 2, 1, PAR);
         assertEq(token.holderCount(), 50);
     }
 
     function _reduce(uint256[] memory amounts) internal {
+        _reduceWith(amounts, 100, _passReduction(amounts));
+    }
+
+    function _passReduction(uint256[] memory amounts) internal returns (bytes32) {
+        uint256 total;
+        for (uint256 i; i < amounts.length; ++i) {
+            total += amounts[i];
+        }
+        return _pass(IShareholderMeeting.Matter.CapitalReduction, abi.encode(total, 100));
+    }
+
+    function _reduceWith(uint256[] memory amounts, uint256 paid, bytes32 r) internal {
         address[] memory wallets = new address[](amounts.length);
         for (uint256 i; i < amounts.length; ++i) {
             wallets[i] = w(i + 1);
         }
         vm.prank(p.governance);
-        corporate.reduceCapital(wallets, amounts, 100, WHY);
+        corporate.reduceCapital(wallets, amounts, paid, r);
     }
 
     function test_TC_G04_proportionalReduction() public {
@@ -585,8 +725,9 @@ contract CorporateActionsTest is Market {
         assertEq(token.balanceOf(w(3)), 300_000);
         assertEq(_balance(id(1)), 3_333_300);
         vm.revertToState(snap);
+        bytes32 r = _passReduction(_three(1, 66_665, 33_334));
         vm.expectRevert(abi.encodeWithSelector(ICorporateActions.NotProportional.selector, id(1), 1));
-        _reduce(_three(1, 66_665, 33_334));
+        _reduceWith(_three(1, 66_665, 33_334), 100, r);
     }
 
     function test_TC_G05_wouldZeroHolder() public {
@@ -597,8 +738,9 @@ contract CorporateActionsTest is Market {
         _publishNav(NAV_TOTAL);
         _deposit(COMPANY, 1_000_000_000);
         (amounts[0], amounts[1]) = (899_999, 1);
+        bytes32 r = _passReduction(amounts);
         vm.expectRevert(abi.encodeWithSelector(ICorporateActions.WouldZeroHolder.selector, w(2)));
-        _reduce(amounts);
+        _reduceWith(amounts, 100, r);
     }
 
     function test_TC_G06_G07_buyback() public {
@@ -613,36 +755,40 @@ contract CorporateActionsTest is Market {
         assertEq(_nav().minPrice, 905);
         assertEq(_nav().maxPrice, 1105);
         assertEq(_balance(id(1)), 45_000_000);
-        bytes memory sig = _consent(2, 950_000, 1000);
+        bytes32 r = _passBuyback(2, 950_000, 1000);
+        bytes memory sig = _consent(2, 950_000, 1000, r);
         vm.prank(p.governance);
         vm.expectRevert(ICorporateActions.InvalidSupply.selector);
-        corporate.buyback(w(2), 950_000, 1000, WHY, sig);
+        corporate.buyback(w(2), 950_000, 1000, r, sig);
     }
 
     function test_TC_G08_buybackWhenExpired_andConsent() public {
-        bytes memory sig = _consent(1, 10, 500);
+        bytes32 r = _passBuyback(1, 10, 500);
+        bytes memory sig = _consent(1, 10, 500, r);
+        bytes memory other = _consent(1, 11, 500, r);
         vm.startPrank(p.governance);
         vm.expectRevert(abi.encodeWithSelector(INavOracle.PriceOutOfBand.selector, 500, 900, 1100));
-        corporate.buyback(w(1), 10, 500, WHY, sig);
+        corporate.buyback(w(1), 10, 500, r, sig);
         skip(180 days);
         vm.expectRevert(ICorporateActions.InvalidConsent.selector);
-        corporate.buyback(w(1), 11, 500, WHY, sig);
-        corporate.buyback(w(1), 10, 500, WHY, sig);
-        vm.expectPartialRevert(ICorporateActions.ConsentAlreadyUsed.selector);
-        corporate.buyback(w(1), 10, 500, WHY, sig);
+        corporate.buyback(w(1), 10, 500, r, other);
+        corporate.buyback(w(1), 10, 500, r, sig);
+        vm.expectPartialRevert(IShareholderMeeting.ResolutionNotUsable.selector);
+        corporate.buyback(w(1), 10, 500, r, sig);
         vm.stopPrank();
         vm.expectRevert(abi.encodeWithSelector(INavOracle.TradingUnavailable.selector, INavOracle.NavState.Expired));
         _order(1, 1, PAR);
     }
 
     function test_TC_G15_split() public {
+        bytes32 r = _pass(IShareholderMeeting.Matter.Split, abi.encode(2));
         uint256 o = _order(1, 100, PAR);
         _freezeAmount(2, 10);
         vm.prank(p.compliance);
         bytes32 pledgeCase = cases.proposePledge(w(2), 20, keccak256("bank"), WHY);
         vm.startPrank(p.governance);
         cases.executeCase(pledgeCase);
-        corporate.split(2, WHY);
+        corporate.split(2, r);
         vm.stopPrank();
         assertEq(token.totalSupply(), 2_000_000);
         assertEq(token.balanceOfInvestor(id(1)), 2000);

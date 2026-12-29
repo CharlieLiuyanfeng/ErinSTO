@@ -22,6 +22,9 @@ export async function checkProduction(): Promise<void> {
   want(company && !company.includes('示例'), '没有设置公司在银行的户名（COMPANY_NAME）');
   want(dep.chainId !== DEVNET_CHAIN, `chainId ${DEVNET_CHAIN} 是测试链`);
   want((dep.params?.noticePeriodSeconds ?? 0) >= 86400, '合约部署时的净值公示期短于 24 小时');
+  want(dep.contracts.ShareholderMeeting && dep.contracts.GovernanceGuard, '合约里没有股东会，须重新部署');
+  want((dep.params?.meetingNoticeSeconds ?? 0) >= 15 * 86400, '股东会通知期短于 15 天');
+  want((dep.params?.meetingVotingSeconds ?? 0) >= 86400, '股东会投票时间短于 24 小时');
   want((dep.params?.adminDelaySeconds ?? 0) >= 172800, '合约部署时的升级延时短于 48 小时');
 
   const known = new Set(Array.from({ length: 60 }, (_, i) => mnemonicToAccount(PUBLIC_MNEMONIC, { addressIndex: i }).address.toLowerCase()));
