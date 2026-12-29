@@ -78,12 +78,12 @@ await test('管理人员改密码也要 12 位', async () => {
   assert.equal((await call('POST', '/me/password', cookie, { current: PW, password: 'only8chr' })).status, 400);
 });
 await test('管理人员名单:缺人、重名、一人两岗都不接受', async () => {
-  const keys = { governanceSigners: ['0x1', '0x2'], compliance: '0x3', navSubmitter: '0x4', navReviewer: '0x5', auditor: '0x6', treasurer: '0x7', treasuryReviewer: '0x8', reconciler: '0x9' };
+  const keys = { compliance: '0x3', navSubmitter: '0x4', navReviewer: '0x5', treasurer: '0x7', treasuryReviewer: '0x8', reconciler: '0x9' };
   const roles = ['director', 'director', 'compliance', 'nav_submitter', 'nav_reviewer', 'auditor', 'treasurer', 'treasury_reviewer', 'reconciler'] as const;
   const list = roles.map((role, i) => ({ username: `user${i}`, role, name: `人员${i}` }));
-  assert.equal(matchStaff(list, keys).find((x) => x.row.role === 'auditor')!.key, '0x6');
-  assert.throws(() => matchStaff(list.slice(1), keys), /董事应为 2 人/); assert.throws(() => matchStaff(list.map((r, i) => i ? r : { ...r, name: '人员3' }), keys), /两个岗位/);
-  assert.throws(() => matchStaff(list.map((r) => ({ ...r, username: 'same' })), keys), /用户名重复/); assert.throws(() => matchStaff(list.map((r) => r.role === 'auditor' ? { ...r, role: 'treasurer' as const } : r), keys), /有且只有 1 人/);
+  assert.equal(matchStaff(list, keys, 2).find((x) => x.row.role === 'treasurer')!.key, '0x7');
+  assert.throws(() => matchStaff(list.slice(1), keys, 2), /董事应为 2 人/); assert.throws(() => matchStaff(list.map((r, i) => i ? r : { ...r, name: '人员3' }), keys, 2), /两个岗位/);
+  assert.throws(() => matchStaff(list.map((r) => ({ ...r, username: 'same' })), keys, 2), /用户名重复/); assert.throws(() => matchStaff(list.map((r) => r.role === 'auditor' ? { ...r, role: 'treasurer' as const } : r), keys, 2), /有且只有 1 人/);
 });
 await test('同一 IP 登录过于频繁会被拒绝,不影响其他 IP', async () => {
   let r: any; for (let i = 0; i < 205; i++) r = await call('GET', '/captcha', '', undefined, '10.9.9.9');

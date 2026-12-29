@@ -29,8 +29,10 @@ export async function checkProduction(): Promise<void> {
   want(!(await safeInfo()).owners.some(isPublic), '治理多签里有公开的测试地址');
   want(!isPublic(await read<string>('NavOracle', 'auditor')), '审计签名人是公开的测试地址');
   want(!(await q('SELECT address FROM wallets')).some((w) => isPublic(w.address)), '有账户在用公开的测试私钥');
+  for (const w of await q("SELECT u.username FROM wallets w JOIN users u ON u.id=w.user_id WHERE u.role IN ('director','auditor') AND w.key_enc IS NOT NULL")) want(false, `${w.username} 的私钥还由后端保管，董事和审计机构须用自己的硬件钱包`);
   if (fs.existsSync(config.keysFile)) {
     const k = JSON.parse(fs.readFileSync(config.keysFile, 'utf8'));
+    want(!k.governanceSigners && !k.auditor, '密钥文件里有董事或审计机构的私钥，这些应只在本人的硬件钱包里');
     want(!k.service || !isPublic(privateKeyToAccount(k.service as Hex).address), '定时任务在用公开的测试私钥');
     // 建立管理账户之前需要这些私钥；建立之后明文必须已经移除
     want(!k.compliance || !(await q("SELECT 1 FROM users WHERE role<>'shareholder' LIMIT 1")).length, '岗位私钥的明文还留在密钥文件里');

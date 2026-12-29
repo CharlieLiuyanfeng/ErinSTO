@@ -1,19 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CHAIN_NAME } from '../../shared/chain-name.ts';
 import { span } from '../../shared/duration.ts';
+import type { Scanned, WalletAsk } from './qr.tsx';
 import { ICP_NUMBER, ICP_URL } from '../../shared/icp.ts';
 import './app.css';
 
 // ---------- 请求 ----------
-export class ApiError extends Error { code: string; captcha: boolean; constructor(m: string, c: string, captcha = false) { super(m); this.code = c; this.captcha = captcha; } }
+export class ApiError extends Error { code: string; captcha: boolean; wallet?: WalletAsk; constructor(m: string, c: string, captcha = false, wallet?: WalletAsk) { super(m); this.code = c; this.captcha = captcha; this.wallet = wallet; } }
 async function call(method: string, url: string, body?: unknown, key?: string): Promise<any> {
   let r: Response;
   try {
     r = await fetch('/api' + url, { method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(key ? { 'idempotency-key': key } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
   } catch { throw new ApiError('网络连接失败。如果刚才在提交，请先刷新查看结果', 'NETWORK'); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { if (r.status === 401 && j.code === 'UNAUTHENTICATED') window.dispatchEvent(new Event('signed-out')); throw new ApiError(j.error ?? '请求失败', j.code ?? '', j.captcha === true); }
+  if (!r.ok) { if (r.status === 401 && j.code === 'UNAUTHENTICATED') window.dispatchEvent(new Event('signed-out')); throw new ApiError(j.error ?? '请求失败', j.code ?? '', j.captcha === true, j.wallet); }
   return j;
 }
 export const getJson = (url: string) => call('GET', url);
@@ -107,6 +108,7 @@ const upload = async (f: File) => {
   return (await postJson('/admin/documents', { name: f.name, mime: f.type || 'application/octet-stream', content: btoa(s) })).hash as string;
 };
 
+const WalletSteps = lazy(() => import('./qr.tsx').then((m) => ({ default: m.WalletSteps }))); // 只有自持密钥的人用到
 export interface ActProps {
   label: string; title: string; url: string; /** 用函数时可随已填内容变化，但各项的初始值只在打开时取一次 */ fields?: FieldDef[] | ((v: any) => FieldDef[]); facts?: [string, ReactNode][] | ((v: any) => [string, ReactNode][]); note?: ReactNode;
   /** 提交前检查各项之间的关系，返回要提示的问题 */ valid?: (v: any) => string | false;
@@ -123,7 +125,20 @@ function ActDialog(p: ActProps & { close: () => void }) {
   const [v, setV] = useState<any>(() => Object.fromEntries(fieldsOf(p, {}).map((f) => [f.name, f.value ?? (f.type === 'check' ? false : f.type === 'select' ? f.options![0]?.[0] ?? '' : '')])));
   const fields = fieldsOf(p, v);
   const [pin, setPin] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  // 自持密钥的人还要用硬件钱包签名：后端先返回待签内容，签好后带着签名重新提交同一请求
+  const [ask, setAsk] = useState<WalletAsk | null>(null), sent = useRef<any>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
+  const finish = (r: any) => { window.dispatchEvent(new Event('changed')); toast(typeof p.done === 'function' ? p.done(r) : p.done ?? '已完成'); p.close(); };
+  const signed = async (parts: string[]): Promise<Scanned> => {
+    try { finish(await postJson(p.url, { ...sent.current, walletSig: { id: ask!.id, parts } }, key.current)); return 'done'; }
+    catch (e: any) {
+      if (e.code === 'QR_INCOMPLETE') return 'more';
+      setErr(e.message);
+      if (e.wallet) setAsk(e.wallet); // 内容有变化，换成新的待签内容
+      else if (!['BAD_QR', 'WRONG_SIGNATURE', 'NETWORK'].includes(e.code)) { setAsk(null); setPin(''); } // 操作本身失败，回到填写页
+      return 'wrong';
+    }
+  };
   const go = async (e: FormEvent) => {
     e.preventDefault(); if (busy) return;
     const wrong = p.valid?.(v); if (wrong) return setErr(wrong);
@@ -131,13 +146,17 @@ function ActDialog(p: ActProps & { close: () => void }) {
     try {
       const x: any = { ...v };
       for (const f of fields) if (f.type === 'file') x[f.name] = v[f.name] ? await upload(v[f.name]) : undefined;
-      const r = await postJson(p.url, { ...(p.body ? p.body(x) : x), ...(p.pin === false ? {} : { pin }) }, key.current);
-      window.dispatchEvent(new Event('changed'));
-      toast(typeof p.done === 'function' ? p.done(r) : p.done ?? '已完成');
-      p.close();
-    } catch (e: any) { setErr(e.message); setPin(''); setBusy(false); }
+      sent.current = { ...(p.body ? p.body(x) : x), ...(p.pin === false ? {} : { pin }) };
+      const r = await postJson(p.url, sent.current, key.current);
+      finish(r);
+    } catch (e: any) { if (e.wallet) setAsk(e.wallet); else { setErr(e.message); setPin(''); } setBusy(false); }
   };
   const facts = typeof p.facts === 'function' ? p.facts(v) : p.facts;
+  if (ask) return <dialog ref={ref} onClose={p.close}><form onSubmit={(e) => e.preventDefault()}>
+    <h2>用硬件钱包签名</h2><p>{p.title}</p>{err && <p className="err" role="alert">{err}</p>}
+    <Suspense fallback={<p className="empty">正在读取</p>}><WalletSteps frames={ask.frames} submit={signed} /></Suspense>
+    <details><summary>与钱包屏幕逐项核对</summary><dl className="signing">{[...ask.show, ['签名地址', ask.address]].map(([k, t]) => <div key={k}><dt>{k}</dt><dd className="mono">{t}</dd></div>)}</dl></details>
+    <div className="acts"><button type="button" className="b ghost" onClick={p.close}>取消，不签名</button></div></form></dialog>;
   return <dialog ref={ref} onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={p.close}><form onSubmit={go}>
     <h2>{p.title}</h2>{p.note && <p className="mute">{p.note}</p>}
     {fields.map((f) => <Field key={f.name} f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />)}

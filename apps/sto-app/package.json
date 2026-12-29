@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "staff": "node scripts/staff.ts",
     "staff:production": "node scripts/staff-production.ts",
+    "wallets:check": "node scripts/check-wallets.ts",
+    "enroll": "node scripts/enroll.ts",
     "login:reset": "node scripts/reset-login.ts",
     "seed": "node scripts/seed.ts",
     "start": "node server/main.ts",
@@ -19,6 +21,8 @@
     "test:login": "node test/login.ts",
     "test:first": "node test/first-login.ts",
     "test:resets": "node test/resets.ts",
+    "test:enroll": "node test/enroll.ts",
+    "test:wallet": "node test/wallet.ts",
     "test:init": "node test/init.ts",
     "e2e": "node test/e2e.ts"
   },
@@ -26,7 +30,10 @@
     "@electric-sql/pglite": "^0.6.4",
     "@fastify/cookie": "^11.1.6",
     "@fastify/static": "^11.0.0",
+    "@keystonehq/bc-ur-registry": "^0.7.0",
+    "@scure/bip32": "^2.5.0",
     "fastify": "^5.12.10",
+    "jsqr": "^1.4.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -35,6 +42,7 @@
     "viem": "^2.58.15"
   },
   "devDependencies": {
+    "@keystonehq/bc-ur-registry-eth": "^0.23.2",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",

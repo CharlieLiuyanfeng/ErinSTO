@@ -9,27 +9,45 @@ import { config } from '../server/config.ts';
 import { checkUsername, createUser, type Role } from '../server/auth.ts';
 import { open, token } from '../server/crypto.ts';
 import { isLive } from '../server/launch.ts';
+import { safeInfo } from '../server/gov.ts';
+import { dep, read } from '../server/chain.ts';
+import { readEnrollment, type Enrolled } from '../server/enroll.ts';
 
 const TEMP_DAYS = 7;
-const JOBS: [Role, string, string][] = [['compliance', '合规官', 'compliance'], ['nav_submitter', '净值提交人', 'navSubmitter'], ['nav_reviewer', '净值复核人', 'navReviewer'], ['auditor', '审计机构', 'auditor'],
+const JOBS: [Role, string, string][] = [['compliance', '合规官', 'compliance'], ['nav_submitter', '净值提交人', 'navSubmitter'], ['nav_reviewer', '净值复核人', 'navReviewer'], 
   ['treasurer', '出纳', 'treasurer'], ['treasury_reviewer', '资金复核人', 'treasuryReviewer'], ['reconciler', '对账员', 'reconciler']];
-export interface StaffRow { username: string; role: Role; name: string }
+export interface StaffRow { username: string; role: Role; name: string; /** 董事和审计机构的硬件钱包登记码 */ wallet?: string }
 
-/** 核对名单:董事人数与治理多签的签名人数一致,其余岗位各一人,用户名和姓名都不重复 */
-export function matchStaff(list: StaffRow[], keys: any): { row: StaffRow; key: Hex }[] {
-  const need = (ok: unknown, m: string) => { if (!ok) throw new Error(`管理人员名单有误:${m}`); };
+const need = (ok: unknown, m: string) => { if (!ok) throw new Error(`管理人员名单有误:${m}`); };
+const DIRECTORS = 5;
+
+/** 核对名单:5 名董事,其余岗位各一人,用户名和姓名都不重复。返回由后端保管私钥的岗位 */
+export function matchStaff(list: StaffRow[], keys: any, directors = DIRECTORS): { row: StaffRow; key: Hex }[] {
   need(Array.isArray(list), '应为数组');
   for (const r of list) { need(r.name?.trim() && !/[<>]|待填写/.test(r.name), `${r.username} 没有填写姓名`); checkUsername(r.username); }
   need(new Set(list.map((r) => r.username)).size === list.length, '用户名重复');
   need(new Set(list.map((r) => r.name.trim())).size === list.length, '同一个人不能担任两个岗位');
-  const dirs = list.filter((r) => r.role === 'director');
-  need(dirs.length === keys.governanceSigners.length, `董事应为 ${keys.governanceSigners.length} 人,名单里有 ${dirs.length} 人`);
-  need(list.length === dirs.length + JOBS.length, `应有 ${dirs.length + JOBS.length} 人,名单里有 ${list.length} 人`);
-  return [...dirs.map((row, i) => ({ row, key: keys.governanceSigners[i] as Hex })), ...JOBS.map(([role, label, k]) => {
+  const count = (role: Role) => list.filter((r) => r.role === role).length, total = directors + 1 + JOBS.length;
+  need(count('director') === directors, `董事应为 ${directors} 人,名单里有 ${count('director')} 人`);
+  need(count('auditor') === 1, '审计机构(auditor)应有且只有 1 人');
+  need(list.length === total, `应有 ${total} 人,名单里有 ${list.length} 人`);
+  return JOBS.map(([role, label, k]) => {
     const f = list.filter((r) => r.role === role);
     need(f.length === 1, `${label}(${role})应有且只有 1 人`);
     return { row: f[0], key: keys[k] as Hex };
-  })];
+  });
+}
+/** 核对董事和审计机构的登记码。每人须用自己的硬件钱包 */
+export async function selfCustody(list: StaffRow[], chainId: number, directors = DIRECTORS): Promise<{ directors: { row: StaffRow; wallet: Enrolled }[]; auditor: { row: StaffRow; wallet: Enrolled } }> {
+  matchStaff(list, {}, directors);
+  const all: { row: StaffRow; wallet: Enrolled }[] = [];
+  for (const row of list.filter((r) => r.role === 'director' || r.role === 'auditor')) {
+    need(row.wallet?.trim(), `${row.name} 没有填写硬件钱包登记码`);
+    try { all.push({ row, wallet: await readEnrollment(row.wallet!, chainId) }); } catch (e: any) { need(false, `${row.name}:${e.message}`); }
+  }
+  need(new Set(all.map((x) => x.wallet.address)).size === all.length, '有两个人登记了同一个地址');
+  need(new Set(all.map((x) => x.wallet.xfp)).size === all.length, '有两个人用了同一套助记词');
+  return { directors: all.filter((x) => x.row.role === 'director'), auditor: all.find((x) => x.row.role === 'auditor')! };
 }
 
 if (import.meta.main) {
@@ -38,7 +56,10 @@ if (import.meta.main) {
   if (!config.production) throw new Error('只用于正式环境。本机测试请运行 npm run staff。');
   await boot();
   if (await one('SELECT 1 FROM users LIMIT 1') || await isLive()) throw new Error('数据库里已有账户,不能重复建立。补发一次性密码请运行 npm run login:reset。');
-  const keys = JSON.parse(fs.readFileSync(config.keysFile, 'utf8')), rows = matchStaff(JSON.parse(fs.readFileSync(file, 'utf8')), keys);
+  const keys = JSON.parse(fs.readFileSync(config.keysFile, 'utf8')), list = JSON.parse(fs.readFileSync(file, 'utf8')) as StaffRow[], rows = matchStaff(list, keys);
+  const own = await selfCustody(list, dep.chainId), same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase(), { owners } = await safeInfo();
+  need(owners.length === own.directors.length && own.directors.every((d) => owners.some((o) => same(o, d.wallet.address))), '董事登记的地址与合约里的治理多签不一致');
+  need(same(await read<string>('NavOracle', 'auditor'), own.auditor.wallet.address), '审计机构登记的地址与合约里的不一致');
   const issued: [string, string, string][] = [];
   try {
     for (const { row, key } of rows) {
@@ -46,9 +67,14 @@ if (import.meta.main) {
       await createUser({ username: row.username, role: row.role, displayName: row.name.trim(), privateKey: key, password, pin: token(), tempDays: TEMP_DAYS });
       issued.push([row.username, row.name.trim(), password]);
     }
+    for (const { row, wallet } of [...own.directors, own.auditor]) {
+      const password = token().slice(0, 20);
+      await createUser({ username: row.username, role: row.role, displayName: row.name.trim(), wallet, password, pin: token(), tempDays: TEMP_DAYS });
+      issued.push([row.username, row.name.trim(), password]);
+    }
     // 逐把解密核对,确认数据库里的能用,才移除明文
     const saved = await q('SELECT address, key_enc FROM wallets');
-    for (const { key } of rows) { const a = privateKeyToAccount(key).address, w = saved.find((x) => x.address === a); if (!w || open(w.key_enc) !== key) throw new Error(`${a} 的私钥没有正确保存`); }
+    for (const { key } of rows) { const a = privateKeyToAccount(key).address, w = saved.find((x) => x.address === a); if (!w?.key_enc || open(w.key_enc) !== key) throw new Error(`${a} 的私钥没有正确保存`); }
   } catch (e) {
     await q('DELETE FROM wallets'); await q('DELETE FROM users'); // 整批撤销,可以改好名单后重来
     throw e;
