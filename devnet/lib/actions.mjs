@@ -1,4 +1,4 @@
-import { Wallet, id } from "ethers";
+import { AbiCoder, Wallet, id } from "ethers";
 import { KEYS } from "./env.mjs";
 import { execAsGovernance } from "./safe.mjs";
 
@@ -6,6 +6,13 @@ const address = (k) => new Wallet(k).address;
 const REPORT = { NavReport: [
   { name: "reportHash", type: "bytes32" }, { name: "cutoffAt", type: "uint64" }, { name: "effectiveAt", type: "uint64" },
   { name: "navTotal", type: "uint256" }, { name: "includedAdjustments", type: "bytes32[]" }] };
+
+/** IShareholderMeeting.Matter 与各事项条款的编码 */
+export const MATTERS = {
+  General: [0, []], Articles: [1, []],
+  CapitalIncrease: [2, ["uint256", "bytes32[]", "uint256[]"]], Buyback: [3, ["bytes32", "uint256", "uint256"]],
+  CapitalReduction: [4, ["uint256", "uint256"]], Split: [5, ["uint256"]], Directors: [6, ["address", "address"]], System: [7, ["bytes32"]],
+};
 
 /** 各岗位的常用操作。seed 和 smoke 共用,也可作为后端接入的参考 */
 export function actions({ provider, sender, safeAddress, contracts: c }) {
@@ -42,6 +49,28 @@ export function actions({ provider, sender, safeAddress, contracts: c }) {
       await sender.send(KEYS.navSubmitter, c.NavOracle, "submitNav", report, signature);
       const receipt = await sender.send(KEYS.navReviewer, c.NavOracle, "reviewNav", await c.NavOracle.pendingNavId(), true);
       return receipt.logs.map((l) => c.NavOracle.interface.parseLog(l)).find((e) => e?.name === "NavReviewed").args.effectiveAt;
+    },
+
+    /**
+     * 董事会召集股东会,给定的股东对全部议案投同意票,等投票结束后计票。返回各议案的决议编号
+     * @param motions 形如 [["Buyback", investorId, shares, price], ["Split", 2]]
+     * @param voters { key, id } 数组
+     */
+    async hold(motions, voters) {
+      const m = c.ShareholderMeeting;
+      const input = [id("demo-notice"), 0, await m.minVoting(), motions.map(([matter, ...terms]) => {
+        const [code, types] = MATTERS[matter];
+        return [code, false, id(`demo-motion-${matter}`), types.length ? AbiCoder.defaultAbiCoder().encode(types, terms) : "0x"];
+      })];
+      const receipt = await govern(m, "convene", input);
+      const meetingId = receipt.logs.filter((l) => l.address === m.target)
+        .map((l) => m.interface.parseLog(l)).find((e) => e?.name === "MeetingConvened").args.meetingId;
+      const { startsAt, endsAt } = await m.getMeeting(meetingId);
+      await sender.waitUntil(startsAt);
+      await Promise.all(voters.map((v) => sender.send(v.key, m, "castVotes", meetingId, v.id, motions.map(() => 1))));
+      await sender.waitUntil(endsAt);
+      await sender.send(KEYS.service, m, "finalize", meetingId);
+      return Promise.all(motions.map((_, i) => m.resolutionIdOf(meetingId, i)));
     },
 
     /** 合规发起案件,返回编号 */

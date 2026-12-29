@@ -9,6 +9,7 @@ import {IIdentityRegistry} from "../src/interfaces/IIdentityRegistry.sol";
 import {INavOracle} from "../src/interfaces/INavOracle.sol";
 import {ISettlement} from "../src/interfaces/ISettlement.sol";
 import {IShareExchange} from "../src/interfaces/IShareExchange.sol";
+import {IShareholderMeeting} from "../src/interfaces/IShareholderMeeting.sol";
 import {IShareToken} from "../src/interfaces/IShareToken.sol";
 import {ShareExchange} from "../src/ShareExchange.sol";
 
@@ -260,8 +261,9 @@ contract BidTest is BidBase {
     function test_splitVoidsBidsOfNonHolders() public {
         uint256 b = _bid(60, 10, PAR, false);
         uint256 own = _bid(2, 10, PAR, false);
+        bytes32 r = _pass(IShareholderMeeting.Matter.Split, abi.encode(2));
         vm.prank(p.governance);
-        corporate.split(2, WHY);
+        corporate.split(2, r);
         _is(own, IShareExchange.OrderStatus.Cancelled);
         assertEq(_lockedFunds(2), 0);
         _is(b, IShareExchange.OrderStatus.Cancelled);

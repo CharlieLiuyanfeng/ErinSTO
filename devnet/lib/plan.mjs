@@ -7,7 +7,7 @@ import { Sender } from "./tx.mjs";
 /** 私钥或地址都可以:自持密钥的签名人只有地址 */
 const addr = (k) => (isAddress(k) ? getAddress(k) : new Wallet(k).address);
 export const CONTRACTS = ["AccessManager", "IdentityRegistry", "ShareToken", "NavOracle", "ShareExchange", "CashVoucher",
-  "DividendDistributor", "CaseController", "CorporateActions"];
+  "DividendDistributor", "CaseController", "ShareholderMeeting", "CorporateActions", "GovernanceGuard"];
 
 /**
  * 部署合约、授予角色、交接管理员。不登记股东、不发行、不提交 NAV。
@@ -39,8 +39,15 @@ export async function deployAll({ log = console.log, ...overrides } = {}) {
 
   const safeParts = {};
   for (const [part, artifact] of Object.entries(SAFE_ARTIFACTS)) safeParts[part] = await create(`Safe ${part}`, artifact);
-  const safe = planSafe(safeParts, KEYS.governanceSigners.map(addr), params.governanceThreshold);
-  pending.push(sender.sendRaw(KEYS.deployer, safe.tx, "创建治理多签"));
+  // 多签建立时就装好股东会模块和交易守卫,而两者的构造参数又需要多签地址,所以先按部署者序号算出它们的地址。
+  // 从 AccessManager 起,股东会是第 11 笔,守卫是第 13 笔,最后核对
+  const setupNonce = await sender.nonce(deployer);
+  const setupData = await new ContractFactory(artifacts.SafeSetup.abi, artifacts.SafeSetup.bytecode).getDeployTransaction();
+  pending.push(sender.sendAt(KEYS.deployer, setupNonce, { to: null, data: setupData.data }, "部署 SafeSetup"));
+  const after = (n) => getCreateAddress({ from: deployer, nonce: setupNonce + n });
+  const safe = planSafe(safeParts, KEYS.governanceSigners.map(addr), params.governanceThreshold, {
+    to: after(0), data: new Interface(artifacts.SafeSetup.abi).encodeFunctionData("setup", [after(11), after(13)]),
+  });
 
   const auditor = addr(KEYS.auditor), currency = hexlify(toUtf8Bytes(params.currency));
   const manager = await create("AccessManager", artifacts.AccessManager, deployer);
@@ -51,7 +58,11 @@ export async function deployAll({ log = console.log, ...overrides } = {}) {
   const exchange = await create("ShareExchange", artifacts.ShareExchange, manager, registry, token, oracle, voucher, params.rofrEnabled, params.rofrNotice);
   const distributor = await create("DividendDistributor", artifacts.DividendDistributor, manager, registry, token, oracle, voucher);
   const cases = await create("CaseController", artifacts.CaseController, manager, registry, token, exchange, params.caseDelay, params.caseTtl);
-  const corporate = await create("CorporateActions", artifacts.CorporateActions, manager, registry, token, oracle, voucher, exchange);
+  const meeting = await create("ShareholderMeeting", artifacts.ShareholderMeeting, manager, registry, token, safe.address, params.meetingNotice, params.meetingVoting);
+  const corporate = await create("CorporateActions", artifacts.CorporateActions, manager, registry, token, oracle, voucher, exchange, meeting);
+  const guard = await create("GovernanceGuard", artifacts.GovernanceGuard, safe.address, manager, meeting);
+  if (meeting !== after(11) || guard !== after(13)) throw new Error("股东会或守卫的地址与多签中写入的不一致,请核对部署顺序");
+  pending.push(sender.sendRaw(KEYS.deployer, safe.tx, "创建治理多签"));
 
   // 授权执行器在构造函数里完成授权和交接,所以先授予它的预定地址管理员,之后部署者放弃管理员
   const m = new Contract(manager, artifacts.AccessManager.abi, provider);
@@ -59,7 +70,7 @@ export async function deployAll({ log = console.log, ...overrides } = {}) {
   const configurator = getCreateAddress({ from: deployer, nonce: grantNonce + 1 });
   pending.push(sender.sendAt(KEYS.deployer, grantNonce, { to: manager, data: m.interface.encodeFunctionData("grantRole", [0, configurator, 0]) }, "临时授权"));
   await create("DevConfigurator", artifacts.DevConfigurator,
-    { manager, registry, token, oracle, voucher, exchange, distributor, cases, corporate },
+    { manager, registry, token, oracle, voucher, exchange, distributor, cases, meeting, corporate, guard },
     {
       governance: safe.address, compliance: addr(KEYS.compliance), navSubmitter: addr(KEYS.navSubmitter), navReviewer: addr(KEYS.navReviewer),
       treasurer: addr(KEYS.treasurer), treasuryReviewer: addr(KEYS.treasuryReviewer), reconciler: addr(KEYS.reconciler),
@@ -67,6 +78,7 @@ export async function deployAll({ log = console.log, ...overrides } = {}) {
     {
       name: params.name, symbol: params.symbol, currency, auditor, bandBps: params.bandBps, navNotice: params.noticePeriod, navValidity: params.navValidity,
       rofrEnabled: params.rofrEnabled, rofrNotice: params.rofrNotice, caseDelay: params.caseDelay, caseTtl: params.caseTtl, adminDelay: params.adminDelay,
+      meetingNotice: params.meetingNotice, meetingVoting: params.meetingVoting,
     });
   pending.push(sender.send(KEYS.deployer, m, "renounceRole", 0, deployer));
 
@@ -77,9 +89,15 @@ export async function deployAll({ log = console.log, ...overrides } = {}) {
     if ((await m.hasRole(0, who)).isMember) throw new Error(`${who} 仍是管理员,交接没有完成`);
   }
 
+  const multisig = new Contract(safe.address, SAFE_ARTIFACTS.singleton.abi, provider);
+  if (!(await multisig.isModuleEnabled(meeting))) throw new Error("治理多签没有装上股东会模块");
+  const guardSlot = "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8"; // Safe 存放守卫地址的位置
+  if (getAddress("0x" + (await provider.getStorage(safe.address, guardSlot)).slice(26)) !== guard) throw new Error("治理多签没有装上交易守卫");
+
   const addresses = {
     AccessManager: manager, IdentityRegistry: registry, ShareToken: token, NavOracle: oracle, ShareExchange: exchange,
-    CashVoucher: voucher, DividendDistributor: distributor, CaseController: cases, CorporateActions: corporate,
+    CashVoucher: voucher, DividendDistributor: distributor, CaseController: cases, ShareholderMeeting: meeting,
+    CorporateActions: corporate, GovernanceGuard: guard,
   };
   log(`  ${"GovernanceMultisig".padEnd(20)} ${safe.address}`);
   for (const name of CONTRACTS) log(`  ${name.padEnd(20)} ${addresses[name]}`);
@@ -107,7 +125,7 @@ export function toJson({ deployedBlock, safeAddress, contracts, params }, rpcUrl
     params: {
       currency: params.currency, bandBps: params.bandBps, noticePeriodSeconds: params.noticePeriod, navValiditySeconds: params.navValidity,
       rofrEnabled: params.rofrEnabled, rofrNoticeSeconds: params.rofrNotice, caseDelaySeconds: params.caseDelay, caseTtlSeconds: params.caseTtl,
-      adminDelaySeconds: params.adminDelay,
+      adminDelaySeconds: params.adminDelay, meetingNoticeSeconds: params.meetingNotice, meetingVotingSeconds: params.meetingVoting,
     },
   };
 }

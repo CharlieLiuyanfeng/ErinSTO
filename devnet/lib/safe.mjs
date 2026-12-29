@@ -20,9 +20,12 @@ const SAFE_TX = {
   ],
 };
 
-/** 由已部署的 Safe 1.4.1 单例、工厂、回调处理器生成多签:返回创建交易和多签地址 */
-export function planSafe({ singleton, factory, handler }, owners, threshold) {
-  const setup = new Interface(SAFE_ABI).encodeFunctionData("setup", [owners, threshold, ZeroAddress, "0x", handler, ZeroAddress, 0, ZeroAddress]);
+/**
+ * 由已部署的 Safe 1.4.1 单例、工厂、回调处理器生成多签:返回创建交易和多签地址
+ * @param init 建立时以 delegatecall 执行一次的初始化,用来装模块和守卫
+ */
+export function planSafe({ singleton, factory, handler }, owners, threshold, init = { to: ZeroAddress, data: "0x" }) {
+  const setup = new Interface(SAFE_ABI).encodeFunctionData("setup", [owners, threshold, init.to, init.data, handler, ZeroAddress, 0, ZeroAddress]);
   const salt = solidityPackedKeccak256(["bytes32", "uint256"], [keccak256(setup), 0]);
   const initCode = PROXY.bytecode + AbiCoder.defaultAbiCoder().encode(["address"], [singleton]).slice(2);
   return {

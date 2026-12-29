@@ -8,6 +8,7 @@ import {IDividendDistributor} from "../src/interfaces/IDividendDistributor.sol";
 import {IIdentityRegistry} from "../src/interfaces/IIdentityRegistry.sol";
 import {INavOracle} from "../src/interfaces/INavOracle.sol";
 import {IShareExchange} from "../src/interfaces/IShareExchange.sol";
+import {IShareholderMeeting} from "../src/interfaces/IShareholderMeeting.sol";
 import {IShareToken} from "../src/interfaces/IShareToken.sol";
 import {StoDeployment} from "../script/StoDeployment.sol";
 import {Base} from "./Base.t.sol";
@@ -24,6 +25,8 @@ contract Handler is Base {
     bool public cashLeak;
     bool public ordersLeft; // 限制卖出后仍留有挂单
     bool public unsignedIssue; // 没有认购人本人签名却扣款成功
+    bool public unapprovedChange; // 没有条款一致的已通过决议却改变了股本
+    uint256 public approvedSupply; // 按已执行决议独立累计的总股本
     mapping(address wallet => uint256) private _keys;
     mapping(uint256 orderId => bool) public wasOut;
     mapping(bytes32 action => uint256) public hits;
@@ -37,6 +40,7 @@ contract Handler is Base {
     constructor() {
         _deploy();
         _genesisN(49);
+        approvedSupply = SUPPLY;
         _publishNav(NAV_TOTAL);
         for (uint256 i = 1; i <= PEOPLE; ++i) {
             _register(i);
@@ -506,36 +510,85 @@ contract Handler is Base {
         if (ok) ++hits[keccak256(abi.encode("kind", kind))];
     }
 
-    // ---- 公司行为
+    // ---- 股东会与公司行为
 
+    /// @dev 每次开一个会。股东随机投票,多数情况下最大股东同意。之后按决议执行,或故意偏离决议条款
     function corporateAction(uint256 kind, uint256 a, uint256 amount) external {
         INavOracle.PriceVersion memory v = oracle.getVersion(oracle.currentVersion());
-        bytes32 why = keccak256(abi.encode(kind, a, amount, block.timestamp));
         kind %= 20;
         if (kind < 8) {
-            _issue(a, amount, v.minPrice + 1, why);
+            _issue(a, amount, v.minPrice + 1);
         } else if (kind < 16) {
-            _buyback(1 + a % 49, amount, v.maxPrice, why);
+            _buyback(1 + a % 49, amount, v.maxPrice, a);
         } else if (kind < 19) {
-            _reduce(why);
+            _reduce(a);
         } else if (token.totalSupply() < 4_000_000) {
-            _run("split", p.governance, address(corporate), abi.encodeCall(corporate.split, (2, why)), false);
+            bytes32 r = _decide(IShareholderMeeting.Matter.Split, abi.encode(2), a);
+            bytes memory data = abi.encodeCall(corporate.split, (a % 8 == 1 ? 3 : 2, r));
+            _change("split", data, r, a % 8 == 1, token.totalSupply() * 2);
         }
     }
 
-    function _issue(uint256 a, uint256 amount, uint256 price, bytes32 why) private {
+    /// @return r 决议编号,不论是否通过
+    function _decide(IShareholderMeeting.Matter matter, bytes memory params, uint256 seed) private returns (bytes32 r) {
+        uint256 m = _convene(matter, params);
+        vm.warp(meeting.getMeeting(m).startsAt);
+        bytes32[] memory all = token.holders();
+        uint256 best;
+        for (uint256 i = 1; i < all.length; ++i) {
+            if (meeting.weightOf(m, all[i]) > meeting.weightOf(m, all[best])) best = i;
+        }
+        for (uint256 i; i < all.length; ++i) {
+            uint256 choice = uint256(keccak256(abi.encode(seed, i))) % 8;
+            if (i == best) choice = seed % 6 == 0 ? 2 : 1;
+            else if (choice > 3) continue; // 一半人不投
+            if (choice == 0) continue;
+            IShareholderMeeting.Choice[] memory votes = new IShareholderMeeting.Choice[](1);
+            votes[0] = IShareholderMeeting.Choice(choice);
+            bytes memory data = abi.encodeCall(meeting.castVotes, (m, all[i], votes));
+            _run("vote", _wallet(all[i], seed), address(meeting), data, false);
+        }
+        vm.warp(meeting.getMeeting(m).endsAt);
+        _run("finalize", outsider, address(meeting), abi.encodeCall(meeting.finalize, (m)), false);
+        r = meeting.resolutionIdOf(m, 0);
+        if (meeting.resolutionState(r) == IShareholderMeeting.ResolutionState.Passed) ++hits["passed"];
+        else ++hits["rejected"];
+    }
+
+    /// @param deviates 执行内容故意与决议不同
+    /// @param supplyAfter 按决议执行后应有的总股本
+    function _change(bytes32 name, bytes memory data, bytes32 r, bool deviates, uint256 supplyAfter) private {
+        bool passed = meeting.resolutionState(r) == IShareholderMeeting.ResolutionState.Passed;
+        (bool ok,) = _run(name, p.governance, address(corporate), data, false);
+        if (!ok) return;
+        if (deviates || !passed) unapprovedChange = true;
+        approvedSupply = supplyAfter;
+        (ok,) = _run("replay", p.governance, address(corporate), data, false); // 决议只能用一次
+        if (ok) unapprovedChange = true;
+    }
+
+    function _issue(uint256 a, uint256 amount, uint256 price) private {
         address[] memory to = new address[](2);
         uint256[] memory n = new uint256[](2);
         (to[0], to[1]) = (_anyWallet(a), _anyWallet(a >> 64));
         (n[0], n[1]) = (bound(amount, 1, 200), bound(a, 1, 200));
+        bool same = registry.investorIdOf(to[0]) == registry.investorIdOf(to[1]);
+        bytes32[] memory ids = new bytes32[](same ? 1 : 2);
+        uint256[] memory allotments = new uint256[](ids.length);
+        (ids[0], allotments[0]) = (registry.investorIdOf(to[0]), same ? n[0] + n[1] : n[0]);
+        if (!same) (ids[1], allotments[1]) = (registry.investorIdOf(to[1]), n[1]);
+        bytes32 r = _decide(IShareholderMeeting.Matter.CapitalIncrease, abi.encode(price, ids, allotments), a);
+        bool deviates = a % 8 == 1;
+        if (deviates) ++n[1]; // 比决议多发一枚
         bytes[] memory sigs = new bytes[](2);
         // 八分之一概率用另一人的签名冒充第二名认购人
         bool forged = a % 8 == 0 && to[0] != to[1];
-        sigs[0] = _signSubscription(to[0], to[0], n[0], price, why);
-        sigs[1] = _signSubscription(forged ? to[0] : to[1], to[1], n[1], price, why);
-        bytes memory data = abi.encodeCall(corporate.issueForCash, (to, n, price, why, sigs));
-        (bool ok,) = _run("issue", p.governance, address(corporate), data, false);
-        if (ok && forged) unsignedIssue = true;
+        sigs[0] = _signSubscription(to[0], to[0], n[0], price, r);
+        sigs[1] = _signSubscription(forged ? to[0] : to[1], to[1], n[1], price, r);
+        bytes memory data = abi.encodeCall(corporate.issueForCash, (to, n, price, r, sigs));
+        uint256 before = hits["issue"];
+        _change("issue", data, r, deviates, token.totalSupply() + n[0] + n[1]);
+        if (hits["issue"] != before && forged) unsignedIssue = true;
     }
 
     function _signSubscription(address signer, address wallet, uint256 amount, uint256 price, bytes32 why)
@@ -556,25 +609,30 @@ contract Handler is Base {
         _keys[wallet] = key;
     }
 
-    function _buyback(uint256 i, uint256 amount, uint256 price, bytes32 why) private {
+    function _buyback(uint256 i, uint256 amount, uint256 price, uint256 a) private {
         amount = bound(amount, 1, token.balanceOf(w(i)) + 1);
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(100_000 + i, corporate.buybackDigest(w(i), amount, price, why));
-        bytes memory data = abi.encodeCall(corporate.buyback, (w(i), amount, price, why, abi.encodePacked(r, s, v)));
-        _run("buyback", p.governance, address(corporate), data, false);
+        bytes32 r = _decide(IShareholderMeeting.Matter.Buyback, abi.encode(id(i), amount, price), a);
+        bool deviates = a % 8 == 1 && amount > 1;
+        if (deviates) --amount;
+        (uint8 v, bytes32 x, bytes32 s) = vm.sign(100_000 + i, corporate.buybackDigest(w(i), amount, price, r));
+        bytes memory data = abi.encodeCall(corporate.buyback, (w(i), amount, price, r, abi.encodePacked(x, s, v)));
+        _change("buyback", data, r, deviates, token.totalSupply() - amount);
     }
 
     /// @dev 每人减少约 1%,从其第一个够扣的钱包注销
-    function _reduce(bytes32 why) private {
+    function _reduce(uint256 a) private {
         bytes32[] memory list = token.holders();
         address[] memory from = new address[](list.length);
         uint256[] memory n = new uint256[](list.length);
         uint256 used;
+        uint256 total;
         for (uint256 i; i < list.length; ++i) {
             uint256 cut = token.balanceOfInvestor(list[i]) / 100;
             address[] memory own = registry.walletsOf(list[i]);
             for (uint256 k; k < own.length && cut != 0; ++k) {
                 if (token.balanceOf(own[k]) < cut) continue;
                 (from[used], n[used++]) = (own[k], cut);
+                total += cut;
                 cut = 0;
             }
         }
@@ -582,8 +640,12 @@ contract Handler is Base {
             mstore(from, used)
             mstore(n, used)
         }
-        bytes memory data = abi.encodeCall(corporate.reduceCapital, (from, n, 1, why));
-        _run("reduce", p.governance, address(corporate), data, false);
+        if (total == 0) return;
+        bool deviates = a % 8 == 1;
+        bytes memory terms = abi.encode(deviates ? total + 1 : total, 1);
+        bytes32 r = _decide(IShareholderMeeting.Matter.CapitalReduction, terms, a);
+        bytes memory data = abi.encodeCall(corporate.reduceCapital, (from, n, 1, r));
+        _change("reduce", data, r, deviates, token.totalSupply() - total);
     }
 }
 
@@ -635,6 +697,21 @@ contract InvariantsTest is Test {
         assertEq(d.token.holders().length, n);
         assertLe(n, d.token.maxHolders());
         assertLe(d.token.maxHolders(), 50);
+    }
+
+    /// 总股本只按已通过的决议变化;每项议案的票数合计等于已投表决权,且不超过登记时点的总股本
+    function invariant_resolutions() public view {
+        assertFalse(h.unapprovedChange());
+        assertEq(d.token.totalSupply(), h.approvedSupply());
+        for (uint256 i = 1; i <= d.meeting.meetingCount(); ++i) {
+            IShareholderMeeting.Meeting memory m = d.meeting.getMeeting(i);
+            IShareholderMeeting.Motion memory x = d.meeting.getMotion(i, 0);
+            uint256 total = d.token.totalSupplyAt(uint48(m.startsAt - 1));
+            assertEq(x.forVotes + x.againstVotes + x.abstainVotes, m.votedWeight);
+            assertLe(m.votedWeight, total);
+            assertEq(x.passed, m.finalized && x.forVotes >= (2 * total + 2) / 3);
+            if (x.executed) assertTrue(x.passed);
+        }
     }
 
     function invariant_supplyAndEncumbrances() public view {
@@ -737,7 +814,7 @@ contract InvariantsTest is Test {
     }
 
     function afterInvariant() public {
-        string[24] memory names = [
+        string[29] memory names = [
             "pause",
             "restrict",
             "issue",
@@ -761,7 +838,12 @@ contract InvariantsTest is Test {
             "freeze",
             "createBid",
             "sellToBid",
-            "bidderBought"
+            "bidderBought",
+            "split",
+            "vote",
+            "passed",
+            "rejected",
+            "replay"
         ];
         string memory line;
         for (uint256 i; i < names.length; ++i) {

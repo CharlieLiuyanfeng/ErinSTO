@@ -8,9 +8,12 @@ import {CaseController} from "../src/CaseController.sol";
 import {CashVoucher} from "../src/CashVoucher.sol";
 import {CorporateActions} from "../src/CorporateActions.sol";
 import {DividendDistributor} from "../src/DividendDistributor.sol";
+import {GovernanceGuard} from "../src/GovernanceGuard.sol";
+import {IGovernanceSafe} from "../src/interfaces/IGovernanceSafe.sol";
 import {IdentityRegistry} from "../src/IdentityRegistry.sol";
 import {NavOracle} from "../src/NavOracle.sol";
 import {ShareExchange} from "../src/ShareExchange.sol";
+import {ShareholderMeeting} from "../src/ShareholderMeeting.sol";
 import {ShareToken} from "../src/ShareToken.sol";
 import {StoRoles} from "../src/StoRoles.sol";
 
@@ -31,7 +34,9 @@ library StoDeployment {
         uint64 rofrNotice; // 30 天,也是上限
         uint64 caseDelay; // 0
         uint64 caseTtl; // 30 天
-        uint32 adminDelay; // 升级与改权限的延时,48 小时
+        uint32 adminDelay; // 升级与改权限的延时,48 小时。不能为 0,否则守卫拦不住未经决议的权限修改
+        uint64 meetingNotice; // 股东会最短通知期,15 天
+        uint64 meetingVoting; // 股东会最短投票时间,24 小时
     }
 
     struct People {
@@ -53,13 +58,17 @@ library StoDeployment {
         ShareExchange exchange;
         DividendDistributor distributor;
         CaseController cases;
+        ShareholderMeeting meeting;
         CorporateActions corporate;
+        GovernanceGuard guard;
     }
 
     error RolesNotSeparated();
+    error AdminDelayRequired();
 
     /// @param deployer 临时管理员,即发送交易的账户
-    function deployAll(Config memory c, address deployer) internal returns (Deployed memory d) {
+    /// @param governance 董事多签的地址,可以尚未建立。建立时须用 SafeSetup 装上 meeting(模块)和 guard(守卫)
+    function deployAll(Config memory c, address deployer, address governance) internal returns (Deployed memory d) {
         d.manager = new AccessManager(deployer);
         address m = address(d.manager);
         d.registry = IdentityRegistry(
@@ -78,7 +87,11 @@ library StoDeployment {
             new ShareExchange(m, d.registry, d.token, d.oracle, address(d.voucher), c.rofrEnabled, c.rofrNotice);
         d.distributor = new DividendDistributor(m, d.registry, d.token, d.oracle, d.voucher);
         d.cases = new CaseController(m, d.registry, d.token, d.exchange, c.caseDelay, c.caseTtl);
-        d.corporate = new CorporateActions(m, d.registry, d.token, d.oracle, d.voucher, d.exchange);
+        d.meeting = new ShareholderMeeting(
+            m, d.registry, d.token, IGovernanceSafe(governance), c.meetingNotice, c.meetingVoting
+        );
+        d.corporate = new CorporateActions(m, d.registry, d.token, d.oracle, d.voucher, d.exchange, d.meeting);
+        d.guard = new GovernanceGuard(IGovernanceSafe(governance), d.manager, d.meeting);
     }
 
     /// @notice 设置函数权限并授予角色。没有列出的 restricted 函数默认只有 ADMIN 可调用。
@@ -92,6 +105,7 @@ library StoDeployment {
 
     /// @notice 把管理员交给治理(带延时),部署者放弃管理员
     function handOver(Deployed memory d, address governance, uint32 adminDelay, address deployer) internal {
+        if (adminDelay == 0) revert AdminDelayRequired();
         d.manager.grantRole(d.manager.ADMIN_ROLE(), governance, adminDelay);
         d.manager.renounceRole(d.manager.ADMIN_ROLE(), deployer);
     }
@@ -289,6 +303,31 @@ library StoDeployment {
         _allow(
             m, t, StoRoles.GOVERNANCE, _two(CorporateActions.reduceCapital.selector, CorporateActions.split.selector)
         );
+
+        t = address(d.meeting);
+        _allow(
+            m,
+            t,
+            StoRoles.GOVERNANCE,
+            _two(ShareholderMeeting.convene.selector, ShareholderMeeting.cancelMeeting.selector)
+        );
+        _allow(m, t, StoRoles.UPGRADER, _one(ShareholderMeeting.setRules.selector));
+        _allow(
+            m,
+            t,
+            StoRoles.RESOLUTION_CONSUMER,
+            _three(
+                ShareholderMeeting.consumeIncrease.selector,
+                ShareholderMeeting.consumeBuyback.selector,
+                ShareholderMeeting.consumeReduction.selector
+            )
+        );
+        _allow(
+            m,
+            t,
+            StoRoles.RESOLUTION_CONSUMER,
+            _two(ShareholderMeeting.consumeSplit.selector, ShareholderMeeting.consumeSystem.selector)
+        );
     }
 
     function _grantPeople(AccessManager m, People memory p, Config memory c) private {
@@ -318,6 +357,8 @@ library StoDeployment {
         m.grantRole(StoRoles.ORDER_CANCELLER, address(d.corporate), 0);
         m.grantRole(StoRoles.NAV_ADJUSTER, address(d.corporate), 0);
         m.grantRole(StoRoles.NAV_ADJUSTER, address(d.distributor), 0);
+        m.grantRole(StoRoles.RESOLUTION_CONSUMER, address(d.corporate), 0);
+        m.grantRole(StoRoles.RESOLUTION_CONSUMER, address(d.guard), 0);
     }
 
     function _allow(AccessManager m, address target, uint64 role, bytes4[] memory selectors) private {

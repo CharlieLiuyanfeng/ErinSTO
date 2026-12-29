@@ -1,6 +1,6 @@
 // 另外部署一套合约,用 50 名虚构股东走完整流程。不影响 deployments/local.json 指向的那一套
 import assert from "node:assert/strict";
-import { Wallet, id } from "ethers";
+import { Contract, Wallet, id } from "ethers";
 import { actions } from "../lib/actions.mjs";
 import { KEYS, RPC_URLS, connect, key } from "../lib/env.mjs";
 import { deployAll } from "../lib/plan.mjs";
@@ -8,11 +8,11 @@ import { execAsGovernance } from "../lib/safe.mjs";
 
 const started = Date.now();
 const NOTICE = 6, NAV = 1_000_000_000n, PRICE = 1050n, WHY = id("demo-evidence");
-const d = await deployAll({ log: () => {}, noticePeriod: NOTICE, rofrEnabled: false }); // 先测直接成交,后面再单独开启优先购买权
+const d = await deployAll({ log: () => {}, noticePeriod: NOTICE, rofrEnabled: false, meetingNotice: 4, meetingVoting: 12 }); // 先测直接成交,后面再单独开启优先购买权
 const { provider, sender, safeAddress, contracts: c } = d;
 const a = actions(d);
 const { ShareToken: token, NavOracle: oracle, CashVoucher: cash, ShareExchange: market, CaseController: cases,
-  DividendDistributor: dividend, CorporateActions: corporate, IdentityRegistry: registry, AccessManager: manager } = c;
+  DividendDistributor: dividend, CorporateActions: corporate, ShareholderMeeting: meeting, IdentityRegistry: registry, AccessManager: manager } = c;
 
 let n = 0;
 const ok = (msg) => console.log(`✓ ${String(++n).padStart(2)}. ${msg}(${Math.round((Date.now() - started) / 1000)} 秒)`);
@@ -172,21 +172,41 @@ await a.govern(cases, "executeCase", await a.propose("proposeUnfreeze", seller.i
 equal(await token.isInvestorFrozen(seller.id), false);
 ok("换钱包和解冻须合规发起、多签执行;冻结须合规提交、审计方复核,复核后才生效并撤销挂单");
 
-// ---- 回购、增资、拆股
+// ---- 股东会:没有决议不能动股本
 const sign = async (key, type, message) => new Wallet(key).signTypedData(
   { name: "STO CorporateActions", version: "1", chainId: (await provider.getNetwork()).chainId, verifyingContract: corporate.target },
-  { [type]: [{ name: "wallet", type: "address" }, { name: "amount", type: "uint256" }, { name: "price", type: "uint256" }, { name: "resolutionHash", type: "bytes32" }] },
-  { ...message, resolutionHash: WHY });
-const consent = await sign(p3.key, "Buyback", { wallet: p3.wallet, amount: 1_000n, price: 800n });
-await refused("InvalidConsent", safeAddress, corporate, "buyback", p3.wallet, 1_001n, 800n, WHY, consent);
-await a.govern(corporate, "buyback", p3.wallet, 1_000n, 800n, WHY, consent);
-const subscription = await sign(p1.key, "Subscription", { wallet: p1.wallet, amount: 2_000n, price: 800n });
-await refused("InvalidConsent", safeAddress, corporate, "issueForCash", [p1.wallet], [2_001n], 800n, WHY, [subscription]);
-await a.govern(corporate, "issueForCash", [p1.wallet], [2_000n], 800n, WHY, [subscription]);
+  { [type]: [{ name: "wallet", type: "address" }, { name: "amount", type: "uint256" }, { name: "price", type: "uint256" }, { name: "resolutionId", type: "bytes32" }] },
+  message);
+await refused("ResolutionNotUsable", safeAddress, corporate, "split", 2, WHY);
+await refused("ResolutionNotUsable", safeAddress, corporate, "buyback", p3.wallet, 1_000n, 800n, WHY, "0x");
+await refused(UNAUTHORIZED, p1.wallet, meeting, "cancelMeeting", 1);
+const nextDirector = a.address(key(210)), lastDirector = a.address(KEYS.governanceSigners[4]);
+const [buybackR, increaseR, splitR, directorR] = await a.hold([
+  ["Buyback", p3.id, 1_000n, 800n], ["CapitalIncrease", 800n, [p1.id], [2_000n]], ["Split", 2n], ["Directors", lastDirector, nextDirector],
+], [p1, { ...p2, key: key(200) }, seller]);
+ok("股东会按 1 枚 1 票表决:通知期、投票、计票完成;没有决议时回购和拆股都被合约拒绝");
+
+// ---- 更换董事:决议通过后不需要现任董事签名
+await sender.send(KEYS.service, meeting, "executeDirectorChange", directorR);
+const owners = await new Contract(safeAddress, ["function getOwners() view returns (address[])"], provider).getOwners();
+equal(owners.includes(nextDirector) && !owners.includes(lastDirector) && owners.length === 5, true);
+await assert.rejects(execAsGovernance(sender, { safeAddress, signerKeys: KEYS.governanceSigners, senderKey: KEYS.deployer,
+  contract: new Contract(safeAddress, ["function changeThreshold(uint256)"], provider), fn: "changeThreshold", args: [1] }), /失败/);
+ok("更换一名董事由决议直接执行;董事自己改签署门槛被守卫拒绝");
+
+// ---- 回购、增资、拆股
+const consent = await sign(p3.key, "Buyback", { wallet: p3.wallet, amount: 1_000n, price: 800n, resolutionId: buybackR });
+await refused("ResolutionMismatch", safeAddress, corporate, "buyback", p3.wallet, 1_001n, 800n, buybackR, consent);
+await a.govern(corporate, "buyback", p3.wallet, 1_000n, 800n, buybackR, consent);
+await refused("ResolutionNotUsable", safeAddress, corporate, "buyback", p3.wallet, 1_000n, 800n, buybackR, consent);
+const subscription = await sign(p1.key, "Subscription", { wallet: p1.wallet, amount: 2_000n, price: 800n, resolutionId: increaseR });
+await refused("ResolutionMismatch", safeAddress, corporate, "issueForCash", [p1.wallet], [2_001n], 800n, increaseR, [subscription]);
+await refused("InvalidConsent", safeAddress, corporate, "issueForCash", [p1.wallet], [1_999n], 800n, increaseR, [subscription]);
+await a.govern(corporate, "issueForCash", [p1.wallet], [2_000n], 800n, increaseR, [subscription]);
 equal(await token.totalSupply(), 1_001_000n);
-await a.govern(corporate, "split", 2, WHY);
+await a.govern(corporate, "split", 2, splitR);
 equal(await token.totalSupply(), 2_002_000n);
-ok("回购和增资都须股东签名,回购即注销;增资收款与发股同时完成;1 拆 2");
+ok("回购和增资须与决议一致并有股东签名,决议只能用一次;增资收款与发股同时完成;1 拆 2");
 
 // ---- 总账与各节点一致
 const wallets = [...people.map((p) => p.wallet), replacement];

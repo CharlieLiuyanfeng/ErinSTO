@@ -30,4 +30,6 @@ library StoRoles {
     uint64 internal constant ORDER_CANCELLER = 25;
     /// @dev 公司行为、分红合约
     uint64 internal constant NAV_ADJUSTER = 26;
+    /// @dev 公司行为合约、董事多签的交易守卫:使用股东会决议
+    uint64 internal constant RESOLUTION_CONSUMER = 27;
 }

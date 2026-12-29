@@ -9,24 +9,28 @@ import {ICorporateActions} from "./interfaces/ICorporateActions.sol";
 import {IIdentityRegistry} from "./interfaces/IIdentityRegistry.sol";
 import {INavOracle} from "./interfaces/INavOracle.sol";
 import {ISettlement} from "./interfaces/ISettlement.sol";
+import {IShareholderMeeting} from "./interfaces/IShareholderMeeting.sol";
 import {IShareExchange} from "./interfaces/IShareExchange.sol";
 import {IShareToken} from "./interfaces/IShareToken.sol";
 
 /// @title 公司行为(不可升级,未经审计)
 /// @notice 每次都在同一笔交易内完成付款、股本变化和 NAV 重算。
-/// @dev 顺序固定:先 oracle.sync(用旧股本落库到期版本),再改股本,最后 applyAdjustment。
+///         每次都须消费一份已通过的股东会决议,对象、数量和价格与表决内容一致,否则整笔回滚。
+/// @dev resolutionId 由 ShareholderMeeting 生成。
+///      顺序固定:先 oracle.sync(用旧股本落库到期版本),再改股本,最后 applyAdjustment。
 contract CorporateActions is ICorporateActions, AccessManaged, EIP712, ReentrancyGuard {
     bytes32 private constant BUYBACK_TYPEHASH =
-        keccak256("Buyback(address wallet,uint256 amount,uint256 price,bytes32 resolutionHash)");
+        keccak256("Buyback(address wallet,uint256 amount,uint256 price,bytes32 resolutionId)");
 
     bytes32 private constant SUBSCRIPTION_TYPEHASH =
-        keccak256("Subscription(address wallet,uint256 amount,uint256 price,bytes32 resolutionHash)");
+        keccak256("Subscription(address wallet,uint256 amount,uint256 price,bytes32 resolutionId)");
 
     IIdentityRegistry public immutable registry;
     IShareToken public immutable shareToken;
     INavOracle public immutable oracle;
     ISettlement public immutable settlement;
     IShareExchange public immutable exchange;
+    IShareholderMeeting public immutable meeting;
 
     uint256 public actionCount;
     mapping(bytes32 digest => bool) private _consentUsed;
@@ -37,17 +41,20 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         IShareToken shareToken_,
         INavOracle oracle_,
         ISettlement settlement_,
-        IShareExchange exchange_
+        IShareExchange exchange_,
+        IShareholderMeeting meeting_
     ) AccessManaged(authority_) EIP712("STO CorporateActions", "1") {
         if (
             address(registry_) == address(0) || address(shareToken_) == address(0) || address(oracle_) == address(0)
                 || address(settlement_) == address(0) || address(exchange_) == address(0)
+                || address(meeting_) == address(0)
         ) revert ZeroValue();
         registry = registry_;
         shareToken = shareToken_;
         oracle = oracle_;
         settlement = settlement_;
         exchange = exchange_;
+        meeting = meeting_;
     }
 
     /// @dev 从认购人账户扣款,所以每一笔都须有本人签名,治理不能代为认购
@@ -55,22 +62,27 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         address[] calldata wallets,
         uint256[] calldata amounts,
         uint256 price,
-        bytes32 resolutionHash,
+        bytes32 resolutionId,
         bytes[] calldata subscriberConsents
     ) external restricted nonReentrant {
-        _begin(resolutionHash);
+        oracle.sync();
         if (wallets.length != amounts.length || wallets.length != subscriberConsents.length) revert LengthMismatch();
+        bytes32[] memory ids = new bytes32[](wallets.length);
+        for (uint256 i; i < wallets.length; ++i) {
+            ids[i] = registry.investorIdOf(wallets[i]);
+        }
+        meeting.consumeIncrease(resolutionId, ids, amounts, price);
         uint256 supplyBefore = shareToken.totalSupply();
         bytes32 company = settlement.companyAccount();
         for (uint256 i; i < wallets.length; ++i) {
             _useConsent(
-                wallets[i], subscriptionDigest(wallets[i], amounts[i], price, resolutionHash), subscriberConsents[i]
+                wallets[i], subscriptionDigest(wallets[i], amounts[i], price, resolutionId), subscriberConsents[i]
             );
-            settlement.pay(registry.investorIdOf(wallets[i]), company, amounts[i] * price, resolutionHash);
+            settlement.pay(ids[i], company, amounts[i] * price, resolutionId);
         }
-        shareToken.issue(wallets, amounts, resolutionHash); // 白名单与人数在此校验
+        shareToken.issue(wallets, amounts, resolutionId); // 白名单与人数在此校验
         uint256 shares = shareToken.totalSupply() - supplyBefore;
-        emit CapitalIncreased(resolutionHash, shares, shares * price);
+        emit CapitalIncreased(resolutionId, shares, shares * price);
         _adjust(INavOracle.AdjustmentKind.Issue, shares * price);
     }
 
@@ -78,23 +90,24 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         address wallet,
         uint256 amount,
         uint256 price,
-        bytes32 resolutionHash,
+        bytes32 resolutionId,
         bytes calldata sellerConsent
     ) external restricted nonReentrant {
-        _begin(resolutionHash);
+        oracle.sync();
         // NAV 过期时按决议价(C-09);其余状态都须在有效区间内
         if (oracle.state() != INavOracle.NavState.Expired) oracle.requirePriceInBand(price);
         if (amount >= shareToken.totalSupply()) revert InvalidSupply();
         bytes32 investorId = registry.investorIdOf(wallet);
+        meeting.consumeBuyback(resolutionId, investorId, amount, price);
         if (!registry.canSend(wallet) || shareToken.isInvestorFrozen(investorId)) revert SellerNotEligible(wallet);
-        _useConsent(wallet, buybackDigest(wallet, amount, price, resolutionHash), sellerConsent);
-        emit SharesBoughtBack(resolutionHash, wallet, amount, price);
+        _useConsent(wallet, buybackDigest(wallet, amount, price, resolutionId), sellerConsent);
+        emit SharesBoughtBack(resolutionId, wallet, amount, price);
 
-        settlement.pay(settlement.companyAccount(), investorId, amount * price, resolutionHash);
+        settlement.pay(settlement.companyAccount(), investorId, amount * price, resolutionId);
         address[] memory wallets = new address[](1);
         uint256[] memory amounts = new uint256[](1);
         (wallets[0], amounts[0]) = (wallet, amount);
-        shareToken.cancelShares(wallets, amounts, resolutionHash); // 只能注销可用余额
+        shareToken.cancelShares(wallets, amounts, resolutionId); // 只能注销可用余额
         _adjust(INavOracle.AdjustmentKind.Buyback, amount * price);
     }
 
@@ -103,24 +116,25 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         address[] calldata wallets,
         uint256[] calldata amounts,
         uint256 paidPerShare,
-        bytes32 resolutionHash
+        bytes32 resolutionId
     ) external restricted nonReentrant {
-        _begin(resolutionHash);
+        oracle.sync();
         bytes32[] memory ids = _cancelAllOrders();
         uint256 supplyBefore = shareToken.totalSupply();
         uint256[] memory balances = new uint256[](ids.length);
         for (uint256 i; i < ids.length; ++i) {
             balances[i] = shareToken.balanceOfInvestor(ids[i]);
         }
-        shareToken.cancelShares(wallets, amounts, resolutionHash);
+        shareToken.cancelShares(wallets, amounts, resolutionId);
         uint256 reduced = supplyBefore - shareToken.totalSupply();
         if (reduced == 0 || reduced == supplyBefore) revert InvalidSupply();
-        emit CapitalReduced(resolutionHash, reduced, reduced * paidPerShare);
+        meeting.consumeReduction(resolutionId, reduced, paidPerShare);
+        emit CapitalReduced(resolutionId, reduced, reduced * paidPerShare);
 
         bytes32 company = settlement.companyAccount();
         for (uint256 i; i < ids.length; ++i) {
             uint256 payment = _checkReduction(ids[i], balances[i], reduced, supplyBefore) * paidPerShare;
-            if (payment != 0) settlement.pay(company, ids[i], payment, resolutionHash);
+            if (payment != 0) settlement.pay(company, ids[i], payment, resolutionId);
         }
         _adjust(INavOracle.AdjustmentKind.CapitalReduction, reduced * paidPerShare);
     }
@@ -139,36 +153,32 @@ contract CorporateActions is ICorporateActions, AccessManaged, EIP712, Reentranc
         if (diff >= supplyBefore) revert NotProportional(investorId, cancelled);
     }
 
-    function split(uint256 factor, bytes32 resolutionHash) external restricted nonReentrant {
-        _begin(resolutionHash);
+    function split(uint256 factor, bytes32 resolutionId) external restricted nonReentrant {
+        oracle.sync();
+        meeting.consumeSplit(resolutionId, factor);
         _cancelAllOrders();
-        emit StockSplit(resolutionHash, factor);
-        shareToken.split(factor, resolutionHash);
+        emit StockSplit(resolutionId, factor);
+        shareToken.split(factor, resolutionId);
         _adjust(INavOracle.AdjustmentKind.Split, factor);
     }
 
-    function subscriptionDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionHash)
+    function subscriptionDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionId)
         public
         view
         returns (bytes32)
     {
-        return _hashTypedDataV4(keccak256(abi.encode(SUBSCRIPTION_TYPEHASH, wallet, amount, price, resolutionHash)));
+        return _hashTypedDataV4(keccak256(abi.encode(SUBSCRIPTION_TYPEHASH, wallet, amount, price, resolutionId)));
     }
 
-    function buybackDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionHash)
+    function buybackDigest(address wallet, uint256 amount, uint256 price, bytes32 resolutionId)
         public
         view
         returns (bytes32)
     {
-        return _hashTypedDataV4(keccak256(abi.encode(BUYBACK_TYPEHASH, wallet, amount, price, resolutionHash)));
+        return _hashTypedDataV4(keccak256(abi.encode(BUYBACK_TYPEHASH, wallet, amount, price, resolutionId)));
     }
 
     // ---------------------------------------------------------------- 内部
-
-    function _begin(bytes32 resolutionHash) private {
-        if (resolutionHash == bytes32(0)) revert ZeroValue();
-        oracle.sync();
-    }
 
     /// @dev 核对本人签名并作废,同一份同意书只能用一次
     function _useConsent(address wallet, bytes32 digest, bytes calldata consent) private {
