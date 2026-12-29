@@ -111,6 +111,7 @@ const upload = async (f: File) => {
 const WalletSteps = lazy(() => import('./qr.tsx').then((m) => ({ default: m.WalletSteps }))); // 只有自持密钥的人用到
 export interface ActProps {
   label: string; title: string; url: string; /** 用函数时可随已填内容变化，但各项的初始值只在打开时取一次 */ fields?: FieldDef[] | ((v: any) => FieldDef[]); facts?: [string, ReactNode][] | ((v: any) => [string, ReactNode][]); note?: ReactNode;
+  /** 提交前检查各项之间的关系，返回要提示的问题 */ valid?: (v: any) => string | false;
   body?: (v: any) => any; pin?: boolean; done?: string | ((r: any) => string); kind?: '' | 'ghost' | 'danger'; small?: boolean; submit?: string; disabled?: boolean;
 }
 /** 按钮加确认对话框。签名类操作必须再输一次交易密码 */
@@ -140,6 +141,7 @@ function ActDialog(p: ActProps & { close: () => void }) {
   };
   const go = async (e: FormEvent) => {
     e.preventDefault(); if (busy) return;
+    const wrong = p.valid?.(v); if (wrong) return setErr(wrong);
     setBusy(true); setErr('');
     try {
       const x: any = { ...v };
@@ -232,6 +234,7 @@ function Login({ side, title, done }: { side: string; title: string; done: (u: a
       <input inputMode="numeric" maxLength={4} autoComplete="off" required placeholder="图中 4 位数字" value={v.captcha ?? ''} onChange={(e) => setV((o: any) => ({ ...o, captcha: e.target.value }))} /></label>
       <button type="button" onClick={renew} aria-label="换一张验证码">{cap ? <img src={cap.image} alt="图形验证码，内容为 4 位数字" width={140} height={48} /> : '点击重新获取'}</button><small>看不清时点图片换一张</small></div>}
     {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy}>{mode === 'register' ? '注册并登录' : mode === 'activate' ? '开通并登录' : '登录'}</button>
+    {!isNew && <details className="forgot"><summary>忘记密码</summary><p>{side === 'portal' ? '请联系公司合规官。核实身份并经复核后，你会拿到一个 24 小时有效的一次性密码，登录后先设置新密码。忘记交易密码也找合规官，批准后登录门户，按首页提示设置新的。' : '请联系服务器管理员。核实身份后会补发一次性密码，登录后重新设置密码和验证器。'}</p></details>}
     {side === 'portal' && <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={() => { setMode(isNew ? 'login' : live ? 'register' : 'activate'); setErr(''); }}>{isNew ? '已有账户，去登录' : live ? '新投资人注册' : '用激活码开通账户'}</button></p>}</form>
     {side === 'portal' && <footer className="icp"><a href={ICP_URL} target="_blank" rel="noopener noreferrer">{ICP_NUMBER}</a></footer>}</div>;
 }
@@ -244,22 +247,25 @@ function FirstLogin({ me, title, done, out }: { me: any; title: string; done: ()
   const go = async (e: FormEvent) => {
     e.preventDefault(); if (busy) return;
     if (v.password !== v.again) return setErr('两次输入的登录密码不一致');
-    if (v.pin !== v.pin2) return setErr('两次输入的交易密码不一致');
+    if (info.pin && v.pin !== v.pin2) return setErr('两次输入的交易密码不一致');
     setBusy(true); setErr('');
-    try { await postJson('/me/first', { password: v.password, pin: v.pin, code: v.code }); toast('账户已开通'); done(); } catch (e: any) { setErr(e.message); setBusy(false); }
+    try { await postJson('/me/first', { password: v.password, pin: v.pin, code: v.code }); toast(info.pin ? '账户已开通' : '新登录密码已生效'); done(); } catch (e: any) { setErr(e.message); setBusy(false); }
   };
   const F = (f: FieldDef) => <Field f={f} v={v[f.name]} set={(x) => setV((o: any) => ({ ...o, [f.name]: x }))} />;
-  return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{me.displayName}，请先设置自己的密码，完成后才能使用。</p>
+  return <div className="entry"><form className="login" onSubmit={go}><h1>{title}</h1><p className="lead">{me.displayName}，请先设置{info && !info.pin ? '新的登录密码' : '自己的密码'}，完成后才能使用。{info && !info.pin && '交易密码没有变。'}</p>
     {F({ name: 'password', label: '新登录密码', type: 'password', hint: `至少 ${staff ? 12 : 8} 位` })}{F({ name: 'again', label: '再输一次登录密码', type: 'password' })}
-    {F({ name: 'pin', label: '新交易密码', type: 'pin', hint: '6 位数字，每次签名时使用，不要用连续或相同的数字' })}{F({ name: 'pin2', label: '再输一次交易密码', type: 'pin' })}
+    {info?.pin && <>{F({ name: 'pin', label: '新交易密码', type: 'pin', hint: '6 位数字，每次签名时使用，不要用连续或相同的数字' })}{F({ name: 'pin2', label: '再输一次交易密码', type: 'pin' })}</>}
     {info?.totp && <><h2>绑定手机验证器</h2><p>用手机上的验证器扫描二维码，再填写显示的 6 位数字。以后每次登录都要用到。</p>
       <img className="qr" src={info.totp.qr} alt="验证器二维码，不能扫描时请手工输入下方密钥" width={200} height={200} />
       <p className="mute">不能扫描时，手工输入密钥：<br /><code className="secret">{info.totp.secret.match(/.{4}/g).join(' ')}</code></p>
       <CodeField v={v.code} set={(x) => setV((o: any) => ({ ...o, code: x }))} /></>}
-    {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy || !info}>{busy ? '处理中' : '完成开通'}</button>
+    {err && <p className="err" role="alert">{err}</p>}<button className="b" disabled={busy || !info}>{busy ? '处理中' : info && !info.pin ? '保存并继续' : '完成开通'}</button>
     <p style={{ marginTop: 18 }}><button type="button" className="link" onClick={out}>退出</button></p></form></div>;
 }
+/** 登录密码和交易密码分开修改，各自验证原密码 */
 export function Secrets() {
-  return <Act kind="ghost" label="修改密码" title="修改密码" url="/me/secrets" pin={false} fields={[{ name: 'current', label: '当前登录密码', type: 'password' }, { name: 'password', label: '新登录密码', type: 'password', optional: true }, { name: 'pin', label: '新交易密码', type: 'pin', optional: true }]} done="密码已修改" />;
+  const both = (name: string, label: string, type: 'password' | 'pin', hint: string): FieldDef[] => [{ name: 'current', label: `原${label}`, type }, { name, label: `新${label}`, type, hint }, { name: 'again', label: `再输一次新${label}`, type }];
+  return <><Act kind="ghost" label="修改登录密码" title="修改登录密码" url="/me/password" pin={false} note="修改后，其他设备上的登录会退出。" fields={both('password', '登录密码', 'password', '股东至少 8 位，管理人员至少 12 位')} valid={(v) => v.password !== v.again && '两次输入的新登录密码不一致'} done="登录密码已修改" />
+    <Act kind="ghost" label="修改交易密码" title="修改交易密码" url="/me/pin" pin={false} note="忘记原交易密码时，请联系公司重置。" fields={both('pin', '交易密码', 'pin', '6 位数字，不要用连续或相同的数字')} valid={(v) => v.pin !== v.again && '两次输入的新交易密码不一致'} done="交易密码已修改" /></>;
 }
 export const mount = (n: ReactNode) => createRoot(document.getElementById('root')!).render(n);

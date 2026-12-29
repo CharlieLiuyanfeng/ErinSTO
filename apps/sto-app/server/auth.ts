@@ -43,12 +43,17 @@ export async function newWallet(userId: number): Promise<Hex> {
   return a;
 }
 
+/** 换过密码后：解除锁定，退出所有设备 */
+export async function clearLogin(t: Q, userId: number): Promise<void> {
+  await t.query('UPDATE users SET failures=0, locked_until=NULL WHERE id=$1', [userId]);
+  await t.query('DELETE FROM sessions WHERE user_id=$1', [userId]);
+}
 /** 给账户换一次性密码，供本人忘记密码或丢失验证器时使用。同时清除双重验证并退出所有设备 */
 export async function resetLogin(username: string, password: string, tempDays: number): Promise<void> {
   const [pw, pin] = [await hashSecret(password), await hashSecret(token())];
-  const u = await one("UPDATE users SET pw_hash=$2, pin_hash=$3, temp_until=now() + $4::int * interval '1 day', totp_enc=NULL, totp_new_enc=NULL, failures=0, locked_until=NULL WHERE username=$1 AND NOT disabled RETURNING id", [username, pw, pin, tempDays]);
+  const u = await one("UPDATE users SET pw_hash=$2, pin_hash=$3, temp_until=now() + $4::int * interval '1 day', temp_keep_pin=false, totp_enc=NULL, totp_new_enc=NULL WHERE username=$1 AND NOT disabled RETURNING id", [username, pw, pin, tempDays]);
   if (!u) fail('用户名不存在', 'NOT_FOUND', 404);
-  await q('DELETE FROM sessions WHERE user_id=$1', [u!.id]);
+  await clearLogin({ query: q }, u!.id);
   await forgetFailures(username);
   await audit(null, '重置登录', { username });
 }
@@ -63,14 +68,14 @@ async function attempt(userId: number): Promise<Row> {
   return u!;
 }
 const passed = (userId: number) => q('UPDATE users SET failures=0, locked_until=NULL WHERE id=$1', [userId]);
-async function verify(userId: number, secret: string, field: 'pw_hash' | 'pin_hash', label: string): Promise<void> {
+export async function verify(userId: number, secret: string, field: 'pw_hash' | 'pin_hash', label: string): Promise<void> {
   if (!(await checkSecret(secret, (await attempt(userId))[field]))) fail(`${label}不正确`, 'BAD_SECRET', 403);
   await passed(userId);
 }
 /** 登录密码加动态验证码。密码对但没填验证码时退回这一次计数，不清零，避免借此无限试验证码 */
 async function verifyLogin(u: Row, password: string, code: unknown): Promise<void> {
   if (!(await checkSecret(password, (await attempt(u.id)).pw_hash))) fail('密码不正确', 'BAD_SECRET', 403);
-  if (u.temp_until && new Date(u.temp_until) < new Date()) fail('一次性密码已过期，请联系系统管理人员重新发放', 'TEMP_EXPIRED', 403);
+  if (u.temp_until && new Date(u.temp_until) < new Date()) fail('一次性密码已过期，请联系公司重新办理', 'TEMP_EXPIRED', 403);
   if (u.totp_enc) {
     if (!code) { await q('UPDATE users SET failures=greatest(failures-1,0) WHERE id=$1', [u.id]); fail('请输入验证器上的 6 位动态验证码', 'TOTP_REQUIRED', 401); }
     const step = matchTotp(open(u.totp_enc), String(code));
@@ -89,6 +94,8 @@ export const str = (v: unknown, label: string, max = 200): string => {
 };
 export const checkPassword = (p: string, role: Role = 'shareholder') => { const n = role === 'shareholder' ? 8 : 12; if (p.length < n) fail(`登录密码至少 ${n} 位`); return p; };
 export const checkPin = (p: string) => { if (!/^\d{6}$/.test(p)) fail('交易密码须为 6 位数字'); return p; };
+/** 用户自己改交易密码时用，另外拒绝过于简单的 */
+export const strongPin = (p: string) => { if (/^(\d)\1{5}$/.test(checkPin(p)) || '0123456789 9876543210'.includes(p)) fail('交易密码过于简单，请不要用连续或相同的数字'); return p; };
 export const checkUsername = (n: string) => { if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(n)) fail('用户名须为 3 至 40 位字母、数字或 _ . -'); return n; };
 
 const failLogin = (m: string, code: string, status: number, captcha: boolean): never => { const e = new AppError(m, code, status); e.captcha = captcha; throw e; };
@@ -151,43 +158,53 @@ export function authRoutes(app: FastifyInstance) {
   const needsTotp = (r: Role) => r !== 'shareholder';
   app.get('/api/me/first', { preHandler: need() }, async (req, reply) => {
     reply.header('cache-control', 'no-store');
-    const u = (await one('SELECT temp_until, totp_new_enc FROM users WHERE id=$1', [req.user.id]))!;
+    const u = (await one('SELECT temp_until, temp_keep_pin, totp_new_enc FROM users WHERE id=$1', [req.user.id]))!;
     if (!u.temp_until) fail('账户已经开通', 'NOT_FIRST', 409);
-    if (!needsTotp(req.user.role)) return { totp: null };
+    if (!needsTotp(req.user.role)) return { totp: null, pin: !u.temp_keep_pin };
     if (!u.totp_new_enc) u.totp_new_enc = (await one('UPDATE users SET totp_new_enc=coalesce(totp_new_enc,$2) WHERE id=$1 RETURNING totp_new_enc', [req.user.id, seal(newTotpSecret())]))!.totp_new_enc;
     const secret = open(u.totp_new_enc);
-    return { totp: { secret, qr: totpQr(req.user.username, secret) } };
+    return { totp: { secret, qr: totpQr(req.user.username, secret) }, pin: !u.temp_keep_pin };
   });
   app.post('/api/me/first', { preHandler: need() }, async (req) => {
     const b = req.body as any, me = req.user;
     const u = (await one('SELECT * FROM users WHERE id=$1', [me.id]))!;
     if (!u.temp_until) fail('账户已经开通', 'NOT_FIRST', 409);
-    const password = checkPassword(str(b?.password, '新登录密码'), me.role), pin = checkPin(str(b.pin, '新交易密码'));
+    const password = checkPassword(str(b?.password, '新登录密码'), me.role), pin = u.temp_keep_pin ? null : strongPin(str(b.pin, '新交易密码'));
     if (await checkSecret(password, u.pw_hash)) fail('新密码不能与一次性密码相同');
-    if (/^(\d)\1{5}$/.test(pin) || '0123456789 9876543210'.includes(pin)) fail('交易密码过于简单，请不要用连续或相同的数字');
     let step = 0;
     if (needsTotp(me.role)) {
       if (!u.totp_new_enc) fail('请先用验证器扫描二维码');
       step = matchTotp(open(u.totp_new_enc), str(b.code, '动态验证码')) || fail('动态验证码不正确，请核对手机时间后重试', 'BAD_TOTP', 403);
     }
-    const [pw, ph] = [await hashSecret(password), await hashSecret(pin)];
-    await q('UPDATE users SET pw_hash=$2, pin_hash=$3, totp_enc=totp_new_enc, totp_new_enc=NULL, totp_step=$4, temp_until=NULL, failures=0, locked_until=NULL WHERE id=$1 AND temp_until IS NOT NULL', [me.id, pw, ph, step]);
-    await q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [me.id, sha(req.cookies[COOKIE] ?? '')]);
-    await audit(me.id, '开通账户');
+    const [pw, ph] = [await hashSecret(password), pin && await hashSecret(pin)];
+    await q('UPDATE users SET pw_hash=$2, pin_hash=coalesce($3,pin_hash), temp_keep_pin=false, totp_enc=totp_new_enc, totp_new_enc=NULL, totp_step=$4, temp_until=NULL, failures=0, locked_until=NULL WHERE id=$1 AND temp_until IS NOT NULL', [me.id, pw, ph, step]);
+    await dropOthers(req);
+    await audit(me.id, pin ? '开通账户' : '重置登录密码');
     return { ok: true };
   });
   app.get('/api/me', { preHandler: need() }, async (req) => ({ username: req.user.username, role: req.user.role, displayName: req.user.display_name, live: await isLive(), notice: config.notice, first: req.user.first, setup: req.user.role !== 'shareholder' && Boolean(await getMeta('company')) }));
-  app.post('/api/me/secrets', { preHandler: need() }, async (req) => {
-    const b = req.body as any;
-    await verify(req.user.id, str(b?.current, '当前登录密码'), 'pw_hash', '当前登录密码');
-    if (b.password) await q('UPDATE users SET pw_hash=$2 WHERE id=$1', [req.user.id, await hashSecret(checkPassword(b.password, req.user.role))]);
-    if (b.pin) await q('UPDATE users SET pin_hash=$2 WHERE id=$1', [req.user.id, await hashSecret(checkPin(b.pin))]);
-    // 改密后其他设备上的登录全部失效
-    await q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, sha(req.cookies[COOKIE] ?? '')]);
-    await audit(req.user.id, '修改密码');
+  app.post('/api/me/password', { preHandler: need() }, async (req) => {
+    const b = req.body as any, current = str(b?.current, '原登录密码'), password = checkPassword(str(b.password, '新登录密码'), req.user.role);
+    await verify(req.user.id, current, 'pw_hash', '原登录密码');
+    if (password === current) fail('新密码不能与原密码相同');
+    await q('UPDATE users SET pw_hash=$2 WHERE id=$1', [req.user.id, await hashSecret(password)]);
+    await dropOthers(req);
+    await audit(req.user.id, '修改登录密码');
+    return { ok: true };
+  });
+  app.post('/api/me/pin', { preHandler: need() }, async (req) => {
+    const b = req.body as any, current = str(b?.current, '原交易密码'), pin = strongPin(str(b.pin, '新交易密码'));
+    await verify(req.user.id, current, 'pin_hash', '原交易密码');
+    if (pin === current) fail('新密码不能与原密码相同');
+    await q('UPDATE users SET pin_hash=$2 WHERE id=$1', [req.user.id, await hashSecret(pin)]);
+    await dropOthers(req);
+    await audit(req.user.id, '修改交易密码');
     return { ok: true };
   });
 }
+
+/** 改密后其他设备上的登录全部失效 */
+export const dropOthers = (req: FastifyRequest) => q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, sha(req.cookies[COOKIE] ?? '')]);
 
 /** 登录与角色检查。不传角色表示任何已登录用户 */
 export const need = (...roles: Role[]) => async (req: FastifyRequest, _r: FastifyReply) => {

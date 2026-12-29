@@ -125,7 +125,7 @@ scripts/restore.sh 备份文件.tar.age sto-backup.key
 | 情况 | 做法 |
 |---|---|
 | 查看状态 | `docker compose ps`、`scripts/monitor.sh` |
-| 有人忘记密码或丢失手机 | 先核实本人身份,再运行 `docker compose run --rm tools npm run login:reset -- 用户名`。股东也用这个命令 |
+| 有人忘记密码或丢失手机 | 先核实本人身份,再运行 `docker compose run --rm tools npm run login:reset -- 用户名`。股东一般在管理后台「准入与股东」办理重置,不用这个命令 |
 | 更新网页或后端 | 先备份,更新代码并重新构建镜像,再运行 `docker compose up -d app`。改了合约的版本不能这样更新 |
 | 停机维护 | `docker compose stop`,之后 `docker compose up -d --wait` |
 

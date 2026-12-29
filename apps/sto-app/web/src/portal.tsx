@@ -5,6 +5,7 @@ import { PortalCapital } from './capital.tsx';
 import { PriceChart } from './chart.tsx';
 import { currencyName } from '../../shared/currency.ts';
 import { CREDIT_CODE_BAD, idLabel, normId, validCreditCode } from '../../shared/roster.ts';
+import { MyResets } from './resets.tsx';
 import { Act, blocked, Facts, Figs, int, Loading, money, mount, nav6, pct, plain, PriceScale, Secrets, Seg, Shell, short, Side, span, Table, Tag, time, toCents, useData } from './ui.tsx';
 
 const ORDER: Record<string, [string, string]> = { rofr: ['优先购买期', 'y'], open: ['开放中', 'k'], filled: ['已成交', ''], cancelled: ['已撤单', ''], expired: ['已到期', ''], expired_band: ['越界失效', 'r'], waiting: ['等待优先购买', 'y'], part: ['部分买到', ''], missed: ['未买到', ''] };
@@ -153,8 +154,8 @@ function Account({ live }: { live: boolean }) {
       ['股权数量', <>{int(w.balance)} 枚{w.active && w.available !== w.balance && <span className="mute">（可出售 {int(w.available)} 枚）</span>}</>]])]} />
       <p className="mute" style={{ margin: '12px 0' }}>钱包密钥由系统加密托管，每次签名都需要你的交易密码。</p>
       <div className="acts"><Secrets />{live && a?.status === 'approved' && <Act kind="ghost" label="申请更换钱包" title="申请更换钱包" url="/portal/wallet-requests" note="怀疑密钥泄露时使用。合规官发起后旧钱包立即停用、挂单撤销，治理多签批准后持股整体迁到新钱包。" fields={[{ name: 'reason', label: '更换原因', type: 'textarea' }]} done="申请已提交" />}</div>
-      {requests.length > 0 && <><h2>更换记录</h2><Table empty="" head={['时间', '原因', '状态']} rows={requests.map((r: any) => [time(r.created_at), r.reason, ({ requested: '待合规官处理', proposed: '待治理多签批准', done: '已完成', rejected: '已驳回' } as any)[r.status]])} /></>}</section></div></>;
+      {requests.length > 0 && <><h2>更换记录</h2><Table empty="" head={['时间', '原因', '状态']} rows={requests.map((r: any) => [time(r.created_at), r.reason, ({ requested: '待合规官处理', proposed: '待治理多签批准', done: '已完成', expired: '已过期，待合规官驳回后恢复旧钱包', rejected: '已驳回，旧钱包继续使用' } as any)[r.status]])} /></>}</section></div></>;
 }
 
 mount(<Shell side="portal" title="股东门户" tabs={(me) => !me.live ? [['home', '开通进度'], ['account', '账户']] : [['home', '资产总览'], ['nav', '净值与区间'], ['market', '交易大厅'], ['mine', '我的挂单与成交'], ['cash', '资金'], ['dividends', '分红'], ['capital', '增资与回购'], ['account', '账户']]}
-  pages={(p, me, go) => !me.live && p === 'home' ? <PortalSetup me={me} /> : p === 'home' ? <Home go={go} /> : p === 'nav' ? <Nav /> : p === 'market' ? <Market /> : p === 'mine' ? <Mine /> : p === 'cash' ? <Cash /> : p === 'dividends' ? <Dividends /> : p === 'capital' ? <PortalCapital /> : <Account live={me.live} />} />);
+  pages={(p, me, go) => <>{(p === 'home' || p === 'account') && <MyResets />}{!me.live && p === 'home' ? <PortalSetup me={me} /> : p === 'home' ? <Home go={go} /> : p === 'nav' ? <Nav /> : p === 'market' ? <Market /> : p === 'mine' ? <Mine /> : p === 'cash' ? <Cash /> : p === 'dividends' ? <Dividends /> : p === 'capital' ? <PortalCapital /> : <Account live={me.live} />}</>} />);
