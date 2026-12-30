@@ -14,7 +14,7 @@ const Old = () => <><h1>股东会</h1><div className="note"><span>当前部署�
 
 // ---------- 议案编辑 ----------
 interface Mo { matter: string; special: string; title: string; body: string; evidenceHash: string; file: string; price: string; shares: string; investor: string; total: string; offers: { investor: string; shares: string }[]; removed: string; username: string; name: string; wallet: string }
-const blank = (): Mo => ({ matter: 'general', special: '', title: '', body: '', evidenceHash: '', file: '', price: '', shares: '', investor: '', total: '', offers: [{ investor: '', shares: '' }], removed: '', username: '', name: '', wallet: '' });
+const blank = (): Mo => ({ matter: 'general', special: '0', title: '', body: '', evidenceHash: '', file: '', price: '', shares: '', investor: '', total: '', offers: [{ investor: '', shares: '' }], removed: '', username: '', name: '', wallet: '' });
 const rowsOf = (m: Mo) => m.offers.filter((o) => o.investor || o.shares);
 const send = (m: Mo) => ({ matter: m.matter, title: m.title, body: m.body, evidenceHash: m.evidenceHash || undefined, special: m.special === '1',
   ...(['issue', 'buyback', 'reduce'].includes(m.matter) ? { price: m.price } : {}), ...(m.matter === 'issue' ? { offers: rowsOf(m) } : {}), ...(m.matter === 'buyback' ? { investor: m.investor, shares: m.shares } : {}), ...(m.matter === 'reduce' ? { shares: m.shares } : {}),
@@ -41,7 +41,7 @@ function Motion({ m, put, i, x, drop }: { m: Mo; put: (x: Partial<Mo>) => void; 
   const cost = () => { const n = m.matter === 'issue' ? rowsOf(m).reduce((s, r) => s + (whole(r.shares) ?? 0n), 0n) : whole(m.shares), p = toCents(m.price); return n && p !== null ? `共 ${int(n)} 枚，${money(n * p)} 元` : ''; };
   return <section className="motion"><h3>议案 {i + 1}{drop && <button type="button" className="link" onClick={drop}>删除</button>}</h3>
     {f('matter', '类型', { type: 'select', options: x.matters.map((k) => [k, MATTER[k]]) })}
-    {m.matter === 'general' && f('special', '通过条件', { type: 'select', options: [['', '全体表决权过半数'], ['1', '全体表决权三分之二以上']], hint: '合并、分立、解散等法定特别事项请选三分之二以上' })}
+    {m.matter === 'general' && f('special', '通过条件', { type: 'select', options: [['0', '全体表决权过半数'], ['1', '全体表决权三分之二以上']], hint: '合并、分立、解散等法定特别事项请选三分之二以上' })}
     {f('title', '标题')}{f('body', '说明', { type: 'textarea' })}
     {['issue', 'buyback', 'reduce'].includes(m.matter) && f('price', m.matter === 'issue' ? '认购单价（元）' : m.matter === 'buyback' ? '回购单价（元）' : '每枚退款（元）', { type: 'number' })}
     {m.matter === 'issue' && <Offers m={m} put={put} holders={x.holders} />}
