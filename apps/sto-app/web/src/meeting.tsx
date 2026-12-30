@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { allocate } from '../../shared/capital.ts';
 import { Act, Facts, Field, Figs, int, Loading, money, pct, Seg, span, spanFields, Table, Tag, time, toCents, toSeconds, toTs, upload, useData, type FieldDef } from './ui.tsx';
 
@@ -66,7 +66,8 @@ function Motions({ m, mine }: { m: any; mine?: number[] }) {
     {x.special !== undefined && <p className="mute">须全体表决权{need(x.special)}同意{x.votes && <>。<Votes x={x} total={m.total} /></>}{mine && mine.length > 0 && <>。你投了{CHOICE[mine[x.index]]}</>}</p>}
     {(x.evidenceHash || x.decisionHash) && <div className="acts">{x.evidenceHash && <File_ h={x.evidenceHash} label={x.matter === 'articles' ? '下载新章程' : '下载附件'} />}{x.decisionHash && <File_ h={x.decisionHash} label="下载决议" />}</div>}</li>)}</ol>;
 }
-const when = (m: any) => m.phase === 'draft' ? `联署截止 ${time(m.lapsesAt)}` : m.startsAt ? `${time(m.startsAt)} 至 ${time(m.endsAt)}` : '没有召开';
+const range = (a: string, b: string) => `${a} 至 ${a.split(' ')[0] === b.split(' ')[0] ? b.split(' ')[1] : b}`; // 同一天只写一次日期
+const when = (m: any) => m.phase === 'draft' ? `联署截止 ${time(m.lapsesAt)}` : m.startsAt ? range(time(m.startsAt), time(m.endsAt)) : '没有召开';
 
 // ---------- 管理后台 ----------
 const keyOf = (m: any): string | number => (m.phase ? m.id : 'p' + m.proposalId); // 待签署的会议还没有编号，用提案号
@@ -100,32 +101,52 @@ const ballot = (m: any): FieldDef => ({ name: 'choices', label: '', value: m.mot
   {x.terms.map((t: string) => <small key={t}>{t}</small>)}<Seg label={`议案 ${i + 1}`} options={[['1', '同意'], ['2', '反对'], ['3', '弃权']]} value={v[i]} set={(c) => set(v.map((o, j) => (j === i ? c : o)))} /></div>)}</> });
 const Vote = ({ m, of }: { m: any; of?: any }) => <Act label={of ? `代 ${of.memberNo} 投票` : '投票'} title={of ? `代 ${of.memberNo} 投票` : `投票：${m.title}`} url={`/portal/meetings/${m.id}/vote`} submit="确认投票" note="投票后不能更改。" fields={[ballot(m)]} valid={(v) => v.choices.some((c: string) => !c) && '请对每项议案选择同意、反对或弃权'}
   facts={[['票数', int(of ? of.weight : m.mine.weight) + ' 票']]} body={(v) => ({ principal: of?.memberNo, choices: v.choices.map(Number) })} done="已投票，结果在投票结束后公布" />;
-function Card({ m }: { m: any }) {
-  const { mine } = m, live = m.phase === 'notice' || m.phase === 'voting', voted = mine.choices.length > 0;
-  const seen = () => { if (!mine.viewed) void fetch(`/api/portal/meetings/${m.id}/view`, { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID?.() ?? `${m.id}-${Date.now()}` }, body: '{}' }).then(() => window.dispatchEvent(new Event('changed'))); };
-  const [show, setShow] = useState(m.phase !== 'finalized' && m.phase !== 'cancelled' && m.phase !== 'lapsed' && mine.viewed);
-  const facts: [string, ReactNode][] = [['召集人', m.byBoard ? '董事会' : `股东 ${m.proposerNo}`], [m.phase === 'draft' ? '联署' : '投票时间', m.phase === 'draft' ? `已有 ${int(m.supported)} 票，满 ${int(m.needed)} 票（十分之一）即召开，${time(m.lapsesAt)} 前有效` : when(m)],
-    ...(m.phase === 'cancelled' || m.phase === 'lapsed' ? [] : [['你的票数', mine.weight === '0' ? '没有表决权' : `${int(mine.weight)} 票${m.phase === 'notice' ? '，以开始投票时的持股为准' : ''}`] as [string, ReactNode]]), ...(m.total ? [['已参加表决', pct(m.votedWeight, m.total)] as [string, ReactNode]] : []),
-    ...(mine.agentNo ? [['委托', voted ? `曾委托 ${mine.agentNo}` : `已委托 ${mine.agentNo} 代为投票，你仍可以自己投`] as [string, ReactNode]] : []), ...(voted ? [['你的投票', '已投票'] as [string, ReactNode]] : [])];
-  return <section className="panel meeting"><div className="top"><h2>{m.title}</h2><Tag c={PHASE[m.phase][1]}>{PHASE[m.phase][0]}</Tag></div><Facts items={facts} />
-    {show && <Motions m={m} mine={mine.choices} />}
-    <div className="acts">
-      <button type="button" className={`b sm ${mine.viewed || !live ? 'ghost' : ''}`} aria-expanded={show} onClick={() => { if (!show) seen(); setShow(!show); }}>{show ? '收起议案' : live && !mine.viewed ? '查看会议通知' : '查看议案'}</button>
-      {m.phase === 'voting' && !voted && mine.weight !== '0' && <Vote m={m} />}{m.phase === 'voting' && m.principals.filter((p: any) => !p.voted).map((p: any) => <Vote key={p.memberNo} m={m} of={p} />)}
-      {live && !voted && mine.weight !== '0' && !mine.agentNo && <Act kind="ghost" label="委托他人投票" title="委托他人投票" url={`/portal/meetings/${m.id}/proxy`} fields={[{ name: 'memberNo', label: '受托人的股东编号', hint: '例如 S-003。须是已准入的股东或投资人' }]} note="受托人可以代你对全部议案投票。在其投票之前，你可以撤销，也可以自己投。" submit="确认委托" done="已委托" />}
-      {live && !voted && mine.agentNo && <Act kind="ghost" label="撤销委托" title={`撤销对 ${mine.agentNo} 的委托`} url={`/portal/meetings/${m.id}/proxy`} body={() => ({ memberNo: '' })} submit="确认撤销" done="已撤销委托" />}
-      {m.phase === 'draft' && !mine.supported && mine.weight !== '0' && <Act label="联署" title={`联署召开「${m.title}」`} url={`/portal/meetings/${m.id}/support`} note="联署表示同意召开会议，不表示赞成议案。满十分之一表决权后自动召开，不能撤回联署。" submit="确认联署" done="已联署" />}
-      {m.phase === 'draft' && mine.proposer && <Act kind="ghost" label="撤回提议" title={`撤回「${m.title}」`} url={`/portal/meetings/${m.id}/withdraw`} submit="确认撤回" done="已撤回" />}
-      {m.noticeHash && <File_ h={m.noticeHash} label="下载会议通知" />}{m.minutesHash && <File_ h={m.minutesHash} label="下载会议记录" />}
-      {m.minutesHash && !mine.signed && mine.weight !== '0' && <Act label="签署会议记录" title={`签署「${m.title}」的会议记录`} url={`/portal/meetings/${m.id}/sign-minutes`} note="请先下载核对会议记录。签名会连同文件哈希写到链上，不影响表决结果。" submit="确认签名" done="已签名" />}{mine.signed && <Tag c="k">会议记录已签名</Tag>}</div></section>;
+const voted = (m: any): boolean => m.mine.choices.length > 0, can = (m: any): boolean => m.mine.weight !== '0';
+const proxies = (m: any): any[] => (m.phase === 'voting' ? m.principals.filter((p: any) => !p.voted) : []);
+const mustVote = (m: any): boolean => m.phase === 'voting' && ((can(m) && !voted(m)) || proxies(m).length > 0);
+/** 会议状态。结束后直接显示表决结果 */
+function State({ m }: { m: any }) {
+  const ok = m.motions.filter((x: any) => x.state !== 'rejected').length;
+  const [t, c] = m.phase !== 'finalized' ? PHASE[m.phase] : ok === m.motions.length ? ['已通过', 'k'] : ok ? ['部分通过', ''] : ['未通过', 'r'];
+  return <Tag c={c}>{t}</Tag>;
 }
-export function PortalMeeting() {
+function myVote(m: any): ReactNode {
+  if (m.phase === 'draft') return m.mine.supported ? '已联署' : can(m) ? '可以联署' : '没有表决权';
+  if (m.phase === 'cancelled' || m.phase === 'lapsed') return '无须投票';
+  if (voted(m)) return proxies(m).length ? <Tag c="y">待代为投票</Tag> : '已投票';
+  if (mustVote(m)) return <Tag c="y">{can(m) ? '待投票' : '待代为投票'}</Tag>;
+  if (!can(m)) return '没有表决权';
+  return m.phase === 'notice' ? (m.mine.agentNo ? `已委托 ${m.mine.agentNo}` : '未开始') : '没有投票';
+}
+function Detail({ m, back }: { m: any; back: () => void }) {
+  const { mine } = m, live = m.phase === 'notice' || m.phase === 'voting', gone = m.phase === 'cancelled' || m.phase === 'lapsed';
+  // 打开详情即视为看过会议通知，名册上会记录时间
+  useEffect(() => { if (!mine.viewed) void fetch(`/api/portal/meetings/${m.id}/view`, { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID?.() ?? `${m.id}-${Date.now()}` }, body: '{}' }).then(() => window.dispatchEvent(new Event('changed')), () => {}); }, [m.id]);
+  const facts: [string, ReactNode][] = [['召集人', m.byBoard ? '董事会' : `股东 ${m.proposerNo}`], [m.phase === 'draft' ? '联署' : '投票时间', m.phase === 'draft' ? `已有 ${int(m.supported)} 票，满 ${int(m.needed)} 票（十分之一）即召开，${time(m.lapsesAt)} 前有效` : when(m)]];
+  if (!gone) facts.push(['你的票数', can(m) ? `${int(mine.weight)} 票${m.phase === 'notice' ? '，以开始投票时的持股为准' : ''}` : '没有表决权']);
+  if (!gone && m.phase !== 'draft') facts.push(['你的投票', voted(m) ? '已投票' : m.phase === 'notice' ? '未开始' : m.phase === 'voting' && can(m) ? '还没有投' : '没有投票']);
+  if (mine.agentNo) facts.push(['委托', voted(m) || !live ? `曾委托 ${mine.agentNo}` : `已委托 ${mine.agentNo} 代为投票，你仍可以自己投`]);
+  if (m.total) facts.push(['已参加表决', pct(m.votedWeight, m.total)]);
+  return <div className="detail"><button type="button" className="link" onClick={back}>返回股东会列表</button><div className="top"><h1>{m.title}</h1><State m={m} /></div><Facts items={facts} />
+    <div className="acts">
+      {m.phase === 'voting' && !voted(m) && can(m) && <Vote m={m} />}{proxies(m).map((p: any) => <Vote key={p.memberNo} m={m} of={p} />)}
+      {live && !voted(m) && can(m) && !mine.agentNo && <Act kind="ghost" label="委托他人投票" title="委托他人投票" url={`/portal/meetings/${m.id}/proxy`} fields={[{ name: 'memberNo', label: '受托人的股东编号', hint: '例如 S-003。须是已准入的股东或投资人' }]} note="受托人可以代你对全部议案投票。在其投票之前，你可以撤销，也可以自己投。" submit="确认委托" done="已委托" />}
+      {live && !voted(m) && mine.agentNo && <Act kind="ghost" label="撤销委托" title={`撤销对 ${mine.agentNo} 的委托`} url={`/portal/meetings/${m.id}/proxy`} body={() => ({ memberNo: '' })} submit="确认撤销" done="已撤销委托" />}
+      {m.phase === 'draft' && !mine.supported && can(m) && <Act label="联署" title={`联署召开「${m.title}」`} url={`/portal/meetings/${m.id}/support`} note="联署表示同意召开会议，不表示赞成议案。满十分之一表决权后自动召开，不能撤回联署。" submit="确认联署" done="已联署" />}
+      {m.phase === 'draft' && mine.proposer && <Act kind="ghost" label="撤回提议" title={`撤回「${m.title}」`} url={`/portal/meetings/${m.id}/withdraw`} submit="确认撤回" done="已撤回" />}</div>
+    <h2>议案</h2>{live && <p className="mute">投票期间只公布参与比例，结果在结束后公布。</p>}<Motions m={m} mine={mine.choices} />
+    {(m.noticeHash || m.minutesHash) && <><h2>会议文件</h2><div className="acts">{m.noticeHash && <File_ h={m.noticeHash} label="下载会议通知" />}{m.minutesHash && <File_ h={m.minutesHash} label="下载会议记录" />}
+      {m.minutesHash && !mine.signed && can(m) && <Act label="签署会议记录" title={`签署「${m.title}」的会议记录`} url={`/portal/meetings/${m.id}/sign-minutes`} note="请先下载核对会议记录。签名会连同文件哈希写到链上，不影响表决结果。" submit="确认签名" done="已签名" />}{mine.signed && <Tag c="k">会议记录已签名</Tag>}</div></>}</div>;
+}
+export function PortalMeeting({ id, go }: { id: number; go: (p: string) => void }) {
   const d = useData('/portal/meetings'); if (!d.data) return <Loading d={d} />; if (!d.data.deployed) return <Old />;
-  const { list, rules, balance, supply, directors, custody } = d.data, wait = list.filter((m: any) => m.phase === 'voting' && !m.mine.choices.length && m.mine.weight !== '0').length, alone = BigInt(balance) * 10n >= BigInt(supply);
-  const x: EditCtx = { matters: ['general', 'articles', 'directors'], directors, holders: [], custody, docs: '/portal/documents' }, over = (m: any) => ['finalized', 'cancelled', 'lapsed'].includes(m.phase), past = list.filter(over), live = list.filter((m: any) => !over(m));
-  return <><h1>{wait ? `有 ${wait} 次股东会等你投票` : '股东会'}</h1><p className="lead">一枚一票，按开始投票时的持股计算。账户被冻结也可以投票。投票期间只公布参与比例，结果在结束后公布。</p>
-    {live.map((m: any) => <Card key={m.id} m={m} />)}{!live.length && <p className="empty">目前没有进行中的股东会</p>}
-    {balance !== '0' && <><h2>提议召开股东会</h2><p className="mute" style={{ marginBottom: 12 }}>{alone ? '你的持股超过十分之一，提议后立即召开。' : `你持有 ${pct(balance, supply)}。提议后，联署的股东合计满十分之一表决权即召开。`}召开后至少提前 {span(rules.minNotice)}通知，董事会不能取消。</p>
-      <div className="acts"><Act small={false} kind="ghost" label="提议召开股东会" title="提议召开股东会" url="/portal/meetings" fields={startMeeting(x, rules.minVoting)} valid={checkMotions as any} note="增资、减资和回购涉及具体对象和价格，由董事会召集。需要时请用「其他事项」提出要求。" body={(v) => ({ title: v.title, duration: toSeconds(v), motions: v.motions.map(send) })} submit="提议召开" done={alone ? '会议已召开，通知已发给全体股东' : '已提议，等待其他股东联署'} /></div></>}
-    {past.length > 0 && <><h2>以往会议</h2>{past.map((m: any) => <Card key={m.id} m={m} />)}</>}</>;
+  const { list, rules, balance, supply, directors, custody } = d.data, back = () => go('meetings');
+  if (id) { const m = list.find((o: any) => o.id === id); return m ? <Detail key={m.id} m={m} back={back} /> : <div className="detail"><button type="button" className="link" onClick={back}>返回股东会列表</button><h1>没有找到这次会议</h1></div>; }
+  const alone = BigInt(balance) * 10n >= BigInt(supply), x: EditCtx = { matters: ['general', 'articles', 'directors'], directors, holders: [], custody, docs: '/portal/documents' };
+  const rows = [...list.filter(mustVote), ...list.filter((m: any) => !mustVote(m))]; // 等本人投票的排在最前
+  return <><h1>股东会</h1><p className="lead">一枚一票，按开始投票时的持股计算。账户被冻结也可以投票。</p>
+    <div className="mlist"><Table empty="还没有召开过股东会" head={['会议', '投票时间', '你的投票', '状态', '']} rows={rows.map((m: any) => [m.title, when(m), myVote(m), <State m={m} />,
+      <div className="acts"><button type="button" className={'b sm' + (mustVote(m) ? '' : ' ghost')} aria-label={`${mustVote(m) ? '去投票' : '查看详情'}：${m.title}`} onClick={() => go(`meetings/${m.id}`)}>{mustVote(m) ? '去投票' : '查看详情'}</button></div>])} /></div>
+    {balance !== '0' && <div className="acts" style={{ marginTop: 28 }}><Act small={false} kind="ghost" label="提议召开股东会" title="提议召开股东会" url="/portal/meetings" fields={startMeeting(x, rules.minVoting)} valid={checkMotions as any}
+      note={`${alone ? '你的持股超过十分之一，提议后立即召开。' : `你持有 ${pct(balance, supply)}，联署的股东合计满十分之一表决权即召开。`}召开后至少提前 ${span(rules.minNotice)}通知，董事会不能取消。增资、减资和回购由董事会召集，需要时请用「其他事项」提出要求。`} body={(v) => ({ title: v.title, duration: toSeconds(v), motions: v.motions.map(send) })} submit="提议召开" done={alone ? '会议已召开，通知已发给全体股东' : '已提议，等待其他股东联署'} /></div>}</>;
 }

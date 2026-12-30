@@ -183,7 +183,7 @@ export function PriceScale({ m, ticks = [] }: { m: any; ticks?: { price: string;
 }
 
 // ---------- 登录与外框 ----------
-export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; title: string; tabs: (me: any) => [string, string][]; pages: (page: string, me: any, go: (p: string) => void) => ReactNode }) {
+export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; title: string; tabs: (me: any) => [string, string][]; pages: (page: string, me: any, go: (p: string) => void, /** 详情页编号：地址写成 #页面/编号 */ sub: string) => ReactNode }) {
   const [me, setMe] = useState<any>(undefined);
   const [page, setPage] = useState(() => location.hash.slice(1));
   useEffect(() => {
@@ -205,12 +205,12 @@ export function Shell({ side, title, tabs, pages }: { side: 'portal' | 'admin'; 
   if (me === undefined) return <main className="pad"><p className="empty">正在读取</p></main>;
   if (!me) return <div className={side}><Login side={side} title={title} done={(u) => { setMenu(false); setMe(u); }} /><Toast /></div>;
   if (me.first) return <div className={side}><FirstLogin me={me} title={title} done={() => getJson('/me').then(setMe)} out={() => postJson('/logout', {}).finally(() => setMe(null))} /><Toast /></div>;
-  const ts = tabs(me), cur = ts.some(([k]) => k === page) ? page : ts[0][0];
+  const [name, sub = ''] = page.split('/'), ts = tabs(me), cur = ts.some(([k]) => k === name) ? name : ts[0][0];
   const who = <div className="who">{me.displayName}<button className="link" onClick={() => postJson('/logout', {}).finally(() => setMe(null))}>退出</button></div>;
   return <div className={side}><header ref={head} className={'head ' + (side === 'admin' ? 'dark' : '')}><div className="pad"><div className="hrow"><div className="brand"><b>{title}</b><span>{CHAIN_NAME} 链{me.notice && ` · ${me.notice}`}</span></div>
     {who}{side === 'portal' && <button ref={menuBtn} type="button" className="b sm ghost menu" aria-expanded={menu} aria-controls="pages" onClick={() => setMenu(!menu)}>{menu ? '收起' : '菜单'}</button>}</div>
     <div id="pages" className={'pages' + (menu ? ' open' : '')}><nav className="tabs" aria-label="页面">{ts.map(([k, t]) => <button key={k} className="tab" aria-current={k === cur ? 'page' : undefined} onClick={() => go(k)}>{t}</button>)}</nav>{menu && who}</div></div></header>
-    <main className="pad">{pages(cur, me, go)}</main><Toast /></div>;
+    <main className="pad">{pages(cur, me, go, sub)}</main><Toast /></div>;
 }
 function Login({ side, title, done }: { side: string; title: string; done: (u: any) => void }) {
   const [mode, setMode] = useState<'login' | 'register' | 'activate'>('login'), [live, setLive] = useState(true), [notice, setNotice] = useState(''), [totp, setTotp] = useState(false), [v, setV] = useState<any>({}), [err, setErr] = useState(''), [busy, setBusy] = useState(false);

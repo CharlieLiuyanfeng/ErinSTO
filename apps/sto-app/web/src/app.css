@@ -70,6 +70,7 @@ dialog::backdrop{background:rgba(16,20,24,.5)}dialog form{padding:24px}dialog h2
 .fill{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.fill input{flex:1 1 140px}
 .motions{margin:14px 0}.motion{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}.motion h3{display:flex;justify-content:space-between;font-size:16px}
 .meeting{margin-bottom:18px}.scroll+.meeting{margin-top:18px}.meeting .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}.meeting .top h2,.meeting .top h3{margin:0}.meeting>.acts{margin-top:14px;align-items:center}.meeting>h3{margin:24px 0 8px}.meeting .scroll{background:#fff;padding:0 12px}.acts+.note{margin-top:16px}a.b{display:inline-flex;align-items:center}
+.detail .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:8px 0 16px}.detail .top h1{margin:0;min-width:0;overflow-wrap:anywhere}.detail>dl{max-width:760px}.detail>.acts{margin-top:16px;align-items:center}.detail>.acts:empty{display:none}.detail .agenda{max-width:860px}
 .agenda{margin:16px 0 0;padding-left:22px}.agenda li{padding:12px 0;border-top:1px solid var(--line)}.agenda .top{margin-bottom:4px}.agenda h3{font-size:16px}.agenda p{margin:4px 0;overflow-wrap:anywhere}.agenda .pre{white-space:pre-wrap}.agenda .term{font-weight:600}.agenda .acts{margin-top:8px}
 .offer{display:grid;grid-template-columns:minmax(0,1fr) 110px auto;gap:8px;align-items:center;margin-bottom:8px}
 .steps{list-style:none;margin:0;padding:0;counter-reset:s}
@@ -133,6 +134,14 @@ dialog::backdrop{background:rgba(16,20,24,.5)}dialog form{padding:24px}dialog h2
   .portal dialog{width:100%;max-width:none;margin:auto 0 0;border-radius:12px 12px 0 0;max-height:calc(100dvh - 24px)}
   .portal dialog form{padding:20px 16px 0}
   .portal dialog .acts{position:sticky;bottom:0;background:#fff;margin:16px -16px 0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}.portal dialog .acts .b{flex:1}
+}
+/* 股东会列表：窄屏下仍是一行行的列表，不变成卡片 */
+@media(max-width:960px){
+  .portal .mlist .wide tbody{display:block;border-top:2px solid var(--ink)}
+  .portal .mlist .wide tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:14px 0}
+  .portal .mlist .wide td{display:block;padding:0;border:0;text-align:left}.portal .mlist .wide td[data-label]::before{content:none}
+  .portal .mlist .wide td:nth-child(1){grid-area:1/1}.portal .mlist .wide td:nth-child(2){grid-area:2/1/auto/span 2;font-size:14px;color:var(--mute)}
+  .portal .mlist .wide td:nth-child(3){grid-area:3/1}.portal .mlist .wide td:nth-child(4){grid-area:1/2;text-align:right}.portal .mlist .wide td:nth-child(5){grid-area:3/2;margin:0}
 }
 .qrshow{display:block;width:min(340px,100%);margin:12px auto;border:1px solid var(--line)}.qrscan{display:block;width:100%;max-height:50vh;background:#000;border-radius:8px;object-fit:cover}
 .enroll{max-width:640px}.enroll section>*{margin-bottom:14px}.enroll section{margin-top:22px}.addr{font-size:18px;overflow-wrap:anywhere}.enroll textarea{width:100%}details{margin:14px 0}.signing dd{overflow-wrap:anywhere;white-space:pre-wrap;max-height:160px;overflow:auto}
